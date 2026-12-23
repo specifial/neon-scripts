@@ -1,10 +1,11 @@
 --!nonstrict
 --==============================================================
 --  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
---  v1.4 - Boutons déplaçables, sans menu ni clé :
+--  v1.5 - Boutons déplaçables, sans menu ni clé :
 --    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
 --      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
---      Les coéquipiers (même Team) sont ignorés.
+--      Les coéquipiers sont ignorés (Team Roblox, attributs du jeu,
+--      pseudos dans TEAMMATE_NAMES ou amis Roblox).
 --    - Tire à travers les murs (wallbang) : les raycasts de tir
 --      traversent les murs jusqu'aux joueurs.
 --    - ESP à travers les murs : contour + nom + distance sur chaque joueur.
@@ -176,11 +177,35 @@ shared.aimPos = function()
 	return shared.targetPos
 end
 
--- Coéquipier : même Team Roblox que toi (aucune équipe = personne n'est coéquipier).
+-- Coéquipier : Team Roblox, attributs d'équipe du jeu, liste manuelle ou amis Roblox.
+-- Ajoute les pseudos de tes coéquipiers dans TEAMMATE_NAMES si besoin.
+local TEAMMATE_NAMES = {}
+local IGNORE_FRIENDS = true
 local function isTeammate(pl)
 	if not pl or pl == player then return false end
 	local myTeam = player.Team
-	return myTeam ~= nil and pl.Team == myTeam
+	if myTeam ~= nil and pl.Team == myTeam then return true end
+	for _, name in ipairs(TEAMMATE_NAMES) do
+		if string.lower(pl.Name) == string.lower(name) then return true end
+	end
+	-- Certains jeux (dont Rivals) gèrent leurs équipes hors du service Teams :
+	-- on compare les attributs "Team" / "TeamId" / "TeamName" du joueur et du personnage.
+	local objectsMine = { player, player.Character }
+	local objectsTheirs = { pl, pl.Character }
+	for i = 1, 2 do
+		local a, b = objectsMine[i], objectsTheirs[i]
+		if a and b then
+			for _, key in ipairs({ "Team", "TeamId", "TeamName", "team", "teamId" }) do
+				local va = a:GetAttribute(key)
+				if va ~= nil and va == b:GetAttribute(key) then return true end
+			end
+		end
+	end
+	if IGNORE_FRIENDS then
+		local ok, friend = pcall(function() return player:IsFriendsWith(pl.UserId) end)
+		if ok and friend then return true end
+	end
+	return false
 end
 
 local lockedTarget, lockedPart

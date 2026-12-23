@@ -166,7 +166,7 @@
     {
       "id": "neon-silent-aim",
       "title": "Neon Silent Aim",
-      "version": "1.4",
+      "version": "1.5",
       "status": "ready",
       "category": "Script autonome",
       "icon": "🎯",
@@ -181,7 +181,7 @@
         "Tirs à travers les murs : `Workspace:Raycast` et les anciennes fonctions de rayon traversent les murs jusqu'aux joueurs",
         "Anti Katana (Rivals) : ton arme est rangée tant qu'une Katana te fait face à moins de 28 studs (anti-Deflect), puis rééquipée",
         "Esquive auto : bond latéral de 10 studs quand la Katana frappe à moins de 12 studs",
-        "Détection des coéquipiers : les joueurs de la même Team Roblox sont ignorés par le Silent Aim et l'AUTO KILL",
+        "Détection des coéquipiers : Team Roblox, attributs Team/TeamId du joueur ou du personnage, liste TEAMMATE_NAMES et amis Roblox (IGNORE_FRIENDS) sont ignorés par le Silent Aim et l'AUTO KILL",
         "AUTO KILL : se téléporte sur la cible (celle du Silent Aim ou la plus proche) et active l'arme équipée toutes les 0,15 s",
         "AUTO KILL : l'arme n'est activée qu'une fois réellement équipée (Activate + firesignal + mouse1click si disponibles)",
         "ESP à travers les murs : Highlight AlwaysOnTop + nom et distance au-dessus de la tête",
@@ -205,8 +205,8 @@
       "loaderFile": "neon-silent-aim-loader.luau",
       "loaderLabel": "Loader Xeno (loadstring)",
       "mirrors": [
-        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/xw9ggs.luau" },
-        { "label": "dpaste.com", "url": "https://dpaste.com/3U84H77HF.txt" }
+        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/r31h5j.luau" },
+        { "label": "dpaste.com", "url": "https://dpaste.com/G8E7ST644.txt" }
       ],
       "files": [
         {
