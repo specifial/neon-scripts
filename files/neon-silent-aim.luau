@@ -1,7 +1,7 @@
 --!nonstrict
 --==============================================================
 --  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
---  v1.0 - Un seul bouton, sans menu ni clé :
+--  v1.1 - Un seul bouton, sans menu ni clé :
 --    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
 --      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
 --    - Tire à travers les murs (wallbang) : les raycasts de tir
@@ -144,15 +144,33 @@ local function aimPartOf(pl)
 	return nil
 end
 
+local function predictPos(part)
+	local pos = part.Position
+	local ok, vel = pcall(function() return part.AssemblyLinearVelocity end)
+	if ok and typeof(vel) == "Vector3" and vel.Magnitude < 1000 then
+		local lead = 0.04
+		pcall(function()
+			local ping = player:GetNetworkPing()
+			if type(ping) == "number" and ping > 0 then lead = math.clamp(ping * 0.5, 0.03, 0.25) end
+		end)
+		pos += vel * lead
+	end
+	return pos
+end
+
+local lockedTarget, lockedPart
 local function aimFind()
-	if not (shared.enabled and shared.holding) then return nil, nil, nil end
+	if not (shared.enabled and shared.holding) then
+		lockedTarget, lockedPart = nil, nil
+		return nil, nil, nil
+	end
 	local cam = Workspace.CurrentCamera
 	if not cam then return nil, nil, nil end
 	local camCF = rawCamCF(cam)
 	local camPos, look = camCF.Position, camCF.LookVector
 	local halfFov = math.rad(math.clamp(FOV, 10, 180) * 0.5)
-	local bestDot = math.cos(halfFov)
-	local best, bestPart, bestPos = nil, nil, nil
+	local minDot = math.cos(halfFov)
+	local best, bestPart, bestDot = nil, nil, -2
 	for _, pl in ipairs(Players:GetPlayers()) do
 		if pl ~= player then
 			local ch = pl.Character
@@ -164,13 +182,29 @@ local function aimFind()
 					local dist = to.Magnitude
 					if dist > 1 and dist <= RANGE then
 						local dot = look:Dot(to / dist)
-						if dot >= bestDot then best, bestPart, bestPos, bestDot = pl, part, part.Position, dot end
+						if dot >= minDot and dot > bestDot then best, bestPart, bestDot = pl, part, dot end
 					end
 				end
 			end
 		end
 	end
-	return best, bestPart, bestPos
+	-- Hystérésis : on garde la cible actuelle tant qu'elle reste vivante, à portée
+	-- et presque aussi bien centrée, pour éviter que la visée saute entre joueurs.
+	if lockedTarget and lockedPart and lockedPart.Parent then
+		local hum = lockedTarget.Character and lockedTarget.Character:FindFirstChildOfClass("Humanoid")
+		local to = lockedPart.Position - camPos
+		local dist = to.Magnitude
+		local dot = (dist > 1) and look:Dot(to / dist) or -2
+		if hum and hum.Health > 0 and dist <= RANGE and dot >= minDot * 0.92 and dot >= bestDot - 0.06 then
+			best, bestPart, bestDot = lockedTarget, lockedPart, dot
+		end
+	end
+	if not best then
+		lockedTarget, lockedPart = nil, nil
+		return nil, nil, nil
+	end
+	lockedTarget, lockedPart = best, bestPart
+	return best, bestPart, predictPos(bestPart)
 end
 
 local function installAimHooks()
@@ -545,9 +579,9 @@ local aimConn = RunService.RenderStepped:Connect(function(dt)
 		lastArmed = armed
 		updateButton()
 	end
-	-- ESP rafraîchi ~3 fois par seconde (seulement quand c'est activé).
+	-- ESP rafraîchi régulièrement (seulement quand c'est activé).
 	espClock += dt or 0
-	if shared.enabled and espClock >= 0.3 then
+	if shared.enabled and espClock >= 0.15 then
 		espClock = 0
 		for _, p in ipairs(Players:GetPlayers()) do ensureEsp(p) end
 		for _, p in ipairs(Players:GetPlayers()) do

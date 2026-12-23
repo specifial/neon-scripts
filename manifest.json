@@ -166,7 +166,7 @@
     {
       "id": "neon-silent-aim",
       "title": "Neon Silent Aim",
-      "version": "1.0",
+      "version": "1.1",
       "status": "ready",
       "category": "Script autonome",
       "icon": "🎯",
@@ -179,6 +179,7 @@
         "Un seul bouton déplaçable : ON/OFF, aucun menu, aucune clé",
         "Silent Aim : hooks caméra / souris sous Xeno (ta caméra ne bouge pas), repli « mode caméra » en Studio",
         "Tirs à travers les murs : `Workspace:Raycast` et les anciennes fonctions de rayon traversent les murs jusqu'aux joueurs",
+        "Suivi de cible amélioré : verrouillage avec hystérésis (la visée ne saute plus entre joueurs) et prédiction selon la vitesse du joueur et ton ping",
         "ESP à travers les murs : Highlight AlwaysOnTop + nom et distance au-dessus de la tête",
         "Tout n'agit que pendant un clic gauche ou droit maintenu (cône 120°, portée 1000 studs)"
       ],
@@ -200,8 +201,8 @@
       "loaderFile": "neon-silent-aim-loader.luau",
       "loaderLabel": "Loader Xeno (loadstring)",
       "mirrors": [
-        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/m611jq.luau" },
-        { "label": "dpaste.com", "url": "https://dpaste.com/BZGLJS76N.txt" }
+        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/z9outx.luau" },
+        { "label": "dpaste.com", "url": "https://dpaste.com/AKH78UP76.txt" }
       ],
       "files": [
         {
