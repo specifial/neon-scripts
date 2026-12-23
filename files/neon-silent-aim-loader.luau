@@ -6,8 +6,8 @@
 --  À utiliser uniquement sur ton propre jeu.
 --==============================================================
 local URLS = {
-	"https://files.catbox.moe/xo3p5z.luau",
-	"https://dpaste.com/8G4X9CHJG.txt",
+	"https://files.catbox.moe/xw9ggs.luau",
+	"https://dpaste.com/3U84H77HF.txt",
 }
 
 local function fetch(url)

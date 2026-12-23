@@ -1,16 +1,17 @@
 --!nonstrict
 --==============================================================
 --  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
---  v1.3 - Boutons déplaçables, sans menu ni clé :
+--  v1.4 - Boutons déplaçables, sans menu ni clé :
 --    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
 --      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
+--      Les coéquipiers (même Team) sont ignorés.
 --    - Tire à travers les murs (wallbang) : les raycasts de tir
 --      traversent les murs jusqu'aux joueurs.
 --    - ESP à travers les murs : contour + nom + distance sur chaque joueur.
 --    - Anti Katana (Rivals) : ton arme se range face à une Katana qui te
 --      fait face (anti-Deflect) et tu esquives ses coups à courte portée.
---    - AUTO KILL : second bouton, te téléporte sur les joueurs et
---      active ton arme automatiquement.
+--    - AUTO KILL : second bouton, te téléporte sur les joueurs (hors
+--      coéquipiers) et active ton arme automatiquement.
 --    - Le combat ne s'active QUE pendant un clic gauche ou droit maintenu.
 --  À utiliser uniquement sur ton propre jeu.
 --==============================================================
@@ -175,6 +176,13 @@ shared.aimPos = function()
 	return shared.targetPos
 end
 
+-- Coéquipier : même Team Roblox que toi (aucune équipe = personne n'est coéquipier).
+local function isTeammate(pl)
+	if not pl or pl == player then return false end
+	local myTeam = player.Team
+	return myTeam ~= nil and pl.Team == myTeam
+end
+
 local lockedTarget, lockedPart
 local function aimFind()
 	if not (shared.enabled and shared.holding) then
@@ -189,7 +197,7 @@ local function aimFind()
 	local minDot = math.cos(halfFov)
 	local best, bestPart, bestDot = nil, nil, -2
 	for _, pl in ipairs(Players:GetPlayers()) do
-		if pl ~= player then
+		if pl ~= player and not isTeammate(pl) then
 			local ch = pl.Character
 			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
 			if hum and hum.Health > 0 then
@@ -212,7 +220,7 @@ local function aimFind()
 		local to = lockedPart.Position - camPos
 		local dist = to.Magnitude
 		local dot = (dist > 1) and look:Dot(to / dist) or -2
-		if hum and hum.Health > 0 and dist <= RANGE and dot >= minDot * 0.92 and dot >= bestDot - 0.06 then
+		if hum and hum.Health > 0 and not isTeammate(lockedTarget) and dist <= RANGE and dot >= minDot * 0.92 and dot >= bestDot - 0.06 then
 			best, bestPart, bestDot = lockedTarget, lockedPart, dot
 		end
 	end
@@ -852,7 +860,7 @@ local killConn = RunService.Heartbeat:Connect(function()
 	if not (dest and dest.Parent) then
 		local bestDist
 		for _, pl in ipairs(Players:GetPlayers()) do
-			if pl ~= player then
+			if pl ~= player and not isTeammate(pl) then
 				local tch = pl.Character
 				local thum = tch and tch:FindFirstChildOfClass("Humanoid")
 				local thrp = tch and tch:FindFirstChild("HumanoidRootPart")
@@ -865,21 +873,29 @@ local killConn = RunService.Heartbeat:Connect(function()
 	end
 	if not dest then return end
 	pcall(function()
-		hrp.CFrame = dest.CFrame * CFrame.new(0, 0, 2)
+		hrp.CFrame = CFrame.lookAt(dest.Position - dest.CFrame.LookVector * 2, dest.Position)
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		hrp.AssemblyAngularVelocity = Vector3.zero
 	end)
+	-- Active l'arme SEULEMENT si elle est déjà équipée : une arme qui vient
+	-- d'être rééquipée n'est prête qu'à la frame suivante (sinon Activate ne fait rien).
 	local tool = hum:FindFirstChildOfClass("Tool")
-	if not tool and not savedTool then
+	if tool then
+		pcall(function() tool.Enabled = true end)
+		pcall(function() tool:Activate() end)
+		if typeof(firesignal) == "function" then pcall(firesignal, tool.Activated) end
+		if typeof(mouse1click) == "function" then pcall(mouse1click) end
+	elseif not savedTool then
 		local bp = player:FindFirstChild("Backpack")
 		if bp then
 			for _, t in ipairs(bp:GetChildren()) do
-				if t:IsA("Tool") then tool = t; break end
+				if t:IsA("Tool") then
+					pcall(function() hum:EquipTool(t) end)
+					break
+				end
 			end
-			if tool then pcall(function() hum:EquipTool(tool) end) end
 		end
 	end
-	if tool then pcall(function() tool:Activate() end) end
 end)
 
 local function cleanup()
