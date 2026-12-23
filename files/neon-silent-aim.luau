@@ -1,13 +1,15 @@
 --!nonstrict
 --==============================================================
 --  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
---  v1.1 - Un seul bouton, sans menu ni clé :
+--  v1.2 - Un seul bouton, sans menu ni clé :
 --    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
 --      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
 --    - Tire à travers les murs (wallbang) : les raycasts de tir
 --      traversent les murs jusqu'aux joueurs.
 --    - ESP à travers les murs : contour + nom + distance sur chaque joueur.
---    - Tout ne s'active QUE pendant un clic gauche ou droit maintenu.
+--    - Anti Katana (Rivals) : ton arme se range face à une Katana qui te
+--      fait face (anti-Deflect) et tu esquives ses coups à courte portée.
+--    - Le combat ne s'active QUE pendant un clic gauche ou droit maintenu.
 --  À utiliser uniquement sur ton propre jeu.
 --==============================================================
 local Players = game:GetService("Players")
@@ -19,6 +21,9 @@ local playerGui = player:WaitForChild("PlayerGui")
 
 local FOV = 120        -- cône de visée en degrés
 local RANGE = 1000     -- portée en studs
+local KATANA_RADIUS = 28  -- distance où l'anti-Deflect s'active
+local SWING_RANGE = 12   -- distance où un coup de katana est esquivé
+local SWING_OFFSET = 10  -- studs de bond latéral
 local ESP_COLOR = Color3.fromRGB(255, 84, 104)
 local ESP_OUTLINE = Color3.fromRGB(103, 232, 255)
 
@@ -91,8 +96,9 @@ local function ensureEsp(pl)
 		hl.OutlineTransparency = 0
 		hl.Parent = ch
 	end
-	hl.FillColor = (pl == shared.target) and Color3.fromRGB(255, 214, 102) or ESP_COLOR
-	hl.OutlineColor = ESP_OUTLINE
+	local isThreat = shared.katanaThreat and shared.katanaThreat.Player == pl
+	hl.FillColor = isThreat and Color3.fromRGB(255, 40, 60) or ((pl == shared.target) and Color3.fromRGB(255, 214, 102) or ESP_COLOR)
+	hl.OutlineColor = isThreat and Color3.fromRGB(255, 214, 102) or ESP_OUTLINE
 	local tag = head:FindFirstChild(espTagName)
 	if not tag then
 		tag = Instance.new("BillboardGui")
@@ -117,7 +123,7 @@ local function ensureEsp(pl)
 		local myHrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		local dist = myHrp and math.floor((head.Position - myHrp.Position).Magnitude + 0.5) or 0
 		label.Text = ("%s  ·  %d studs"):format(pl.Name, dist)
-		label.TextColor3 = (pl == shared.target) and Color3.fromRGB(255, 214, 102) or Color3.fromRGB(238, 250, 255)
+		label.TextColor3 = (pl == shared.target or isThreat) and Color3.fromRGB(255, 214, 102) or Color3.fromRGB(238, 250, 255)
 	end
 end
 
@@ -446,6 +452,108 @@ if not shared.aimHooksDone then
 end
 
 --==============================================================
+--  ANTI KATANA (Rivals) : anti-Deflect + esquive + surbrillance
+--==============================================================
+-- La Katana de Rivals peut renvoyer tes balles pendant son Deflect.
+-- Tant qu'un porteur de Katana te fait face à moins de KATANA_RADIUS,
+-- ton arme est rangée, puis remise dès que la zone est sûre.
+local function katanaOf(pl)
+	local ch = pl.Character
+	if not ch then return nil end
+	for _, tool in ipairs(ch:GetChildren()) do
+		if tool:IsA("Tool") and string.find(string.lower(tool.Name), "katana", 1, true) then return tool end
+	end
+	return nil
+end
+
+local function nearestKatana()
+	local ch = player.Character
+	local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+	if not hrp then return nil end
+	local best, bestDist = nil, nil
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= player then
+			local tch = pl.Character
+			local hum = tch and tch:FindFirstChildOfClass("Humanoid")
+			local thrp = tch and tch:FindFirstChild("HumanoidRootPart")
+			local tool = katanaOf(pl)
+			if hum and hum.Health > 0 and thrp and tool then
+				local delta = hrp.Position - thrp.Position
+				local dist = delta.Magnitude
+				local facing = dist < 1 or thrp.CFrame.LookVector:Dot(delta.Unit) > 0.05
+				if facing and dist <= KATANA_RADIUS and (not bestDist or dist < bestDist) then
+					best = { Player = pl, Tool = tool, Root = thrp, Dist = dist }
+					bestDist = dist
+				end
+			end
+		end
+	end
+	return best
+end
+
+local savedTool, lastThreatAt = nil, 0
+local function restoreTool()
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	local tool = savedTool
+	savedTool = nil
+	if tool and tool.Parent and hum then pcall(function() hum:EquipTool(tool) end) end
+end
+local function antiDeflect(threat)
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if threat then
+		lastThreatAt = os.clock()
+		if not savedTool and hum then
+			local tool = hum:FindFirstChildOfClass("Tool")
+			if tool and not string.find(string.lower(tool.Name), "katana", 1, true) then
+				savedTool = tool
+				pcall(function() hum:UnequipTools() end)
+			end
+		end
+	elseif savedTool and os.clock() - lastThreatAt > 0.35 then
+		restoreTool()
+	end
+end
+
+local watchedTool, watchConn, lastDodge = nil, nil, 0
+local function watchTool(tool)
+	if watchedTool == tool then return end
+	if watchConn then watchConn:Disconnect(); watchConn = nil end
+	watchedTool = tool
+	if tool then
+		watchConn = tool.Activated:Connect(function()
+			if not shared.enabled then return end
+			if os.clock() - lastDodge < 0.45 then return end
+			local threat = nearestKatana()
+			local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+			if not (threat and hrp and threat.Dist <= SWING_RANGE) then return end
+			lastDodge = os.clock()
+			local away = hrp.Position - threat.Root.Position
+			away = Vector3.new(away.X, 0, away.Z)
+			if away.Magnitude < 0.1 then away = Vector3.new(1, 0, 0) end
+			away = away.Unit
+			local side = Vector3.new(-away.Z, 0, away.X)
+			local dest = hrp.Position + side * SWING_OFFSET + away * 4
+			pcall(function()
+				hrp.CFrame = CFrame.new(dest) * hrp.CFrame.Rotation
+				hrp.AssemblyLinearVelocity = side * 60
+			end)
+		end)
+	end
+end
+
+local katanaConn = RunService.Heartbeat:Connect(function()
+	if not shared.enabled then
+		shared.katanaThreat = nil
+		antiDeflect(nil)
+		watchTool(nil)
+		return
+	end
+	shared.katanaThreat = nearestKatana()
+	watchTool(shared.katanaThreat and shared.katanaThreat.Tool or nil)
+	antiDeflect(shared.katanaThreat)
+end)
+
+--==============================================================
 --  INTERFACE : UN SEUL BOUTON DÉPLAÇABLE
 --==============================================================
 local gui = Instance.new("ScreenGui")
@@ -503,7 +611,12 @@ local function updateButton()
 		btn.BackgroundColor3 = Color3.fromRGB(32, 8, 18)
 		stroke.Color = Color3.fromRGB(255, 84, 104)
 		title.TextColor3 = Color3.fromRGB(255, 120, 140)
-		if shared.holding then
+		local threat = shared.katanaThreat
+		if threat then
+			title.Text = "🛡 SILENT AIM · KATANA"
+			sub.Text = ("%s · %d studs · arme rangée"):format(threat.Player.Name, math.floor(threat.Dist + 0.5))
+			sub.TextColor3 = Color3.fromRGB(255, 120, 140)
+		elseif shared.holding then
 			title.Text = "🎯 SILENT AIM · TIR"
 			sub.Text = shared.target and ("Cible : " .. shared.target.Name) or "En visée…"
 			sub.TextColor3 = Color3.fromRGB(103, 232, 255)
@@ -526,6 +639,9 @@ local function setEnabled(on)
 	shared.enabled = on and true or false
 	if not shared.enabled then
 		shared.target, shared.targetPart, shared.targetPos = nil, nil, nil
+		shared.katanaThreat = nil
+		watchTool(nil)
+		restoreTool()
 		clearAllEsp()
 	end
 	updateButton()
@@ -561,6 +677,7 @@ end)
 --==============================================================
 local espClock = 0
 local lastArmed = nil
+local lastKatanaShown = nil
 local aimConn = RunService.RenderStepped:Connect(function(dt)
 	-- La caméra peut apparaître après le lancement : on réessaie les hooks du silent aim.
 	if not shared.aimHooksDone then
@@ -579,6 +696,11 @@ local aimConn = RunService.RenderStepped:Connect(function(dt)
 		lastArmed = armed
 		updateButton()
 	end
+	local kp = shared.katanaThreat and shared.katanaThreat.Player
+	if kp ~= lastKatanaShown then
+		lastKatanaShown = kp
+		updateButton()
+	end
 	-- ESP rafraîchi régulièrement (seulement quand c'est activé).
 	espClock += dt or 0
 	if shared.enabled and espClock >= 0.15 then
@@ -592,7 +714,10 @@ end)
 
 local function cleanup()
 	pcall(function() aimConn:Disconnect() end)
+	pcall(function() katanaConn:Disconnect() end)
 	pcall(function() dragConn:Disconnect() end)
+	pcall(function() if watchConn then watchConn:Disconnect() end end)
+	pcall(restoreTool)
 	clearAllEsp()
 	pcall(function() gui:Destroy() end)
 end
