@@ -6,8 +6,8 @@
 --  À utiliser uniquement sur ton propre jeu.
 --==============================================================
 local URLS = {
-	"https://files.catbox.moe/o1e6j0.luau",
-	"https://dpaste.com/H2JMABNWG.txt",
+	"https://files.catbox.moe/gulej4.luau",
+	"https://dpaste.com/22ELW9ZHS.txt",
 }
 local MARKER = "NEON CHRISTMAS PANEL"
 

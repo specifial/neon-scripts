@@ -21,7 +21,7 @@ local oldGui = playerGui:FindFirstChild("NeonChristmasPanel")
 if oldGui then oldGui:Destroy() end
 
 local CONFIG = {
-	Version = "1.8.0",
+	Version = "1.9.0",
 	DemoAccounts = { { username = "admin", password = "Noel2026", role = "Admin" } },
 	Keys = {
 		{ key = "NOEL-2026-NEON", tier = "Neon", maxUses = math.huge },
@@ -83,7 +83,7 @@ local State = {
 	time = Lighting.ClockTime, fog = math.clamp(Lighting.FogEnd, 30, 5000),
 	fullbright = false, fly = false, noclip = false, infJump = false, ghost = false,
 	snow = 2, music = false, trail = false, aura = false,
-	silentAim = false, silentAimFov = 70, silentAimRange = 400, silentAimHead = true, silentAimHold = false,
+	silentAim = false, silentAimFov = 70, silentAimRange = 400, silentAimHead = true, silentAimHold = false, wallbang = false,
 }
 local Orig = {
 	clock = Lighting.ClockTime, fogEnd = Lighting.FogEnd, fogStart = Lighting.FogStart, fogColor = Lighting.FogColor,
@@ -546,6 +546,108 @@ do
 	end
 end
 
+--==============================================================
+--  TIRER À TRAVERS LES MURS (wallbang)
+--==============================================================
+-- Sous Xeno (hookfunction) : les raycasts de tir traversent les murs
+-- jusqu'aux joueurs tant que l'option est active ET qu'une arme est
+-- équipée. Sans hookfunction (Studio), l'option est indisponible.
+local applyWallbang
+do
+	local installed = false
+	local canHook = typeof(hookfunction) == "function"
+
+	local function isCharacterPart(part)
+		if not part then return false end
+		local model = part:FindFirstAncestorOfClass("Model")
+		while model do
+			if model:FindFirstChildOfClass("Humanoid") then return true end
+			model = model:FindFirstAncestorOfClass("Model")
+		end
+		return false
+	end
+
+	local function active()
+		if not State.wallbang then return false end
+		local ch = player.Character
+		if not ch then return false end
+		return ch:FindFirstChildOfClass("Tool") ~= nil
+	end
+
+	local function install()
+		if installed or not canHook then return installed end
+		installed = true
+
+		-- Workspace:Raycast(origine, direction, params) : recast en n'autorisant que
+		-- les personnages des autres joueurs quand le rayon tape un mur.
+		local oldRaycast
+		pcall(function()
+			oldRaycast = hookfunction(Workspace.Raycast, function(self, origin, direction, params)
+				local res = oldRaycast(self, origin, direction, params)
+				if not active() or not res or isCharacterPart(res.Instance) then return res end
+				if direction.Magnitude < 1 then return res end
+				local p = RaycastParams.new()
+				if params then
+					pcall(function() p.CollisionGroup = params.CollisionGroup end)
+					pcall(function() p.IgnoreWater = params.IgnoreWater end)
+					pcall(function() p.RespectCanCollide = params.RespectCanCollide end)
+				end
+				local chars = {}
+				for _, pl in ipairs(Players:GetPlayers()) do
+					if pl ~= player and pl.Character then table.insert(chars, pl.Character) end
+				end
+				if #chars == 0 then return res end
+				pcall(function() p.FilterType = Enum.RaycastFilterType.Include end)
+				pcall(function() if p.FilterType ~= Enum.RaycastFilterType.Include then p.FilterType = Enum.RaycastFilterType.Whitelist end end)
+				p.FilterDescendantsInstances = chars
+				local res2 = oldRaycast(self, origin, direction, p)
+				return res2 or res
+			end)
+		end)
+
+		-- Anciennes fonctions de rayon (jeux plus vieux) : on avance au-delà du mur.
+		local function wrapLegacy(old)
+			return function(self, ray, ...)
+				local part, pos, normal, mat = old(self, ray, ...)
+				if not active() or not part or isCharacterPart(part) then return part, pos, normal, mat end
+				local unit = ray.Direction.Unit
+				local total = ray.Direction.Magnitude
+				if unit.Magnitude < 0.5 or total < 1 then return part, pos, normal, mat end
+				local lastPart, lastPos, lastNormal, lastMat = part, pos, normal, mat
+				for _ = 1, 12 do
+					local travelled = (lastPos - ray.Origin).Magnitude + 0.05
+					if travelled >= total then break end
+					local r2 = Ray.new(ray.Origin + unit * travelled, unit * (total - travelled))
+					local p2, pos2, n2, m2 = old(self, r2, ...)
+					if not p2 then return nil end
+					if isCharacterPart(p2) then return p2, pos2, n2, m2 end
+					lastPart, lastPos, lastNormal, lastMat = p2, pos2, n2, m2
+				end
+				return lastPart, lastPos, lastNormal, lastMat
+			end
+		end
+		for _, name in ipairs({ "FindPartOnRay", "FindPartOnRayWithIgnoreList", "FindPartOnRayWithWhitelist" }) do
+			pcall(function()
+				local old = Workspace[name]
+				if type(old) == "function" then hookfunction(old, wrapLegacy(old)) end
+			end)
+		end
+	end
+
+	applyWallbang = function(on)
+		on = on and true or false
+		if on and not canHook then
+			return false, "Tirer à travers les murs nécessite Xeno (hookfunction indisponible en Studio)."
+		end
+		if on then install() end
+		State.wallbang = on
+		if on then
+			return true, "Tirs à travers les murs activés : garde une arme équipée."
+		end
+		return true, "Tirs à travers les murs désactivés."
+	end
+end
+
 local function teleportTo(x, y, z)
 	local hrp = getHRP(); if not hrp then return false, "Personnage introuvable." end
 	x, y, z = tonumber(x), tonumber(y), tonumber(z)
@@ -652,7 +754,7 @@ local function resetAllEffects()
 	if stopFollow then stopFollow() end
 	applyFly(false); applyNoclip(false); applyInfJump(false); applyGhost(false)
 	applyTrail(false); applyAura(false); applyFullbright(false); applyMusic(false)
-	Aim.toggle(false); Aim.setFov(70); Aim.setRange(400); Aim.toggleHead(true); Aim.toggleHold(false)
+	Aim.toggle(false); Aim.setFov(70); Aim.setRange(400); Aim.toggleHead(true); Aim.toggleHold(false); applyWallbang(false)
 	applySpeed(16); applyJump(50); applyFov(70); applyGravity(Orig.gravity)
 	applyTime(Orig.clock); applySnow(2)
 	Lighting.FogEnd = Orig.fogEnd; Lighting.FogStart = Orig.fogStart; Lighting.FogColor = Orig.fogColor
@@ -948,7 +1050,7 @@ end
 local artTitle = lbl(art, "NEON CHRISTMAS", 31, C.ice, Enum.Font.FredokaOne, { Size = UDim2.new(1, 0, 0, 38), Position = UDim2.new(0, 0, 0, 392), TextXAlignment = Enum.TextXAlignment.Center })
 grad(artTitle, C.cyan, C.ice, 0)
 lbl(art, "PANNEAU DE CONTRÔLE • ÉDITION NOËL", 11, C.dim, Enum.Font.GothamBold, { Size = UDim2.new(1, 0, 0, 16), Position = UDim2.new(0, 0, 0, 432), TextXAlignment = Enum.TextXAlignment.Center })
-lbl(art, "43 commandes  •  TP, suivi, fling & Silent Aim  •  100% festif", 11, C.dim, Enum.Font.Gotham, { Size = UDim2.new(1, 0, 0, 16), Position = UDim2.new(0, 0, 0, 454), TextXAlignment = Enum.TextXAlignment.Center })
+lbl(art, "44 commandes  •  TP, suivi, fling & wallbang  •  100% festif", 11, C.dim, Enum.Font.Gotham, { Size = UDim2.new(1, 0, 0, 16), Position = UDim2.new(0, 0, 0, 454), TextXAlignment = Enum.TextXAlignment.Center })
 
 -- Carte formulaire droite
 local form = new("Frame", { Position = UDim2.new(0, 418, 0, 46), Size = UDim2.fromOffset(446, 488), BackgroundColor3 = C.card, BackgroundTransparency = 0.04, BorderSizePixel = 0, Parent = loginScreen })
@@ -1236,7 +1338,8 @@ UI.sliders.silentAimFov = makeSlider(cAim, 2, "Cône de visée (FOV)", 10, 180, 
 UI.sliders.silentAimRange = makeSlider(cAim, 3, "Portée", 30, 2000, 10, State.silentAimRange, function(v) return ("%d studs"):format(v) end, function(v) Aim.setRange(v); refreshUI() end)
 UI.toggles.silentAimHead = makeToggle(cAim, 4, "Viser la tête", "Vise la tête plutôt que le torse", State.silentAimHead, tgl(Aim.toggleHead))
 UI.toggles.silentAimHold = makeToggle(cAim, 5, "Seulement en visée", "Actif uniquement quand tu maintiens le clic gauche ou droit", State.silentAimHold, tgl(Aim.toggleHold))
-UI.silentAimStatus = lbl(cAim, "Silent Aim désactivé.", 12, C.dim, Enum.Font.Gotham, { Size = UDim2.new(1, 0, 0, 18), LayoutOrder = 6 })
+UI.toggles.wallbang = makeToggle(cAim, 6, "Tirer à travers les murs", "Les tirs traversent les murs jusqu'aux joueurs tant que tu tiens une arme (Xeno)", State.wallbang, tgl(applyWallbang, true))
+UI.silentAimStatus = lbl(cAim, "Silent Aim désactivé.", 12, C.dim, Enum.Font.Gotham, { Size = UDim2.new(1, 0, 0, 18), LayoutOrder = 7 })
 
 --========================= PAGE JOUEURS =========================
 do
@@ -2263,6 +2366,7 @@ cmdList = {
 	boolCmd("infjump", { "ij", "sautinfini" }, "infJump", applyInfJump, "Active ou coupe le saut infini.", "Joueur"),
 	boolCmd("ghost", { "invisible", "fantome" }, "ghost", applyGhost, "Mode fantôme local.", "Joueur"),
 	boolCmd("silentaim", { "silent", "aimbot", "si" }, "silentAim", Aim.toggle, "Active ou coupe le Silent Aim (visée redirigée vers la cible la plus proche).", "Joueur"),
+	boolCmd("wallbang", { "traversemurs", "tirermurs", "shootwalls" }, "wallbang", applyWallbang, "Tire à travers les murs vers les joueurs tant qu'une arme est équipée (Xeno).", "Joueur"),
 	numCmd("aimfov", { "silentfov", "aimcone" }, "le cône de visée", "Règle le cône de visée du Silent Aim (10 à 180°).", Aim.setFov),
 	numCmd("aimrange", { "silentrange", "aimdist" }, "la portée", "Règle la portée du Silent Aim (30 à 2000 studs).", Aim.setRange),
 	boolCmd("aimhead", { "aimtete" }, "silentAimHead", Aim.toggleHead, "Silent Aim : viser la tête (on) ou le torse (off).", "Joueur"),

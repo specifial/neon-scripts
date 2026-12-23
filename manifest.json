@@ -4,19 +4,20 @@
     {
       "id": "neon-panel",
       "title": "Neon Christmas Panel",
-      "version": "1.8.0",
+      "version": "1.9.0",
       "status": "ready",
       "category": "Panneau complet",
       "icon": "🎄",
       "accent": "cyan",
       "badges": ["Xeno", "Studio", "Loader loadstring"],
       "tags": ["Xeno", "Studio"],
-      "tagline": "Le panneau principal : 7 onglets, 43 commandes, TP / suivi / fling et Silent Aim.",
+      "tagline": "Le panneau principal : 7 onglets, 44 commandes, TP / suivi / fling, Silent Aim et tir à travers les murs.",
       "description": "Un seul script Luau pour ton propre jeu : interface néon translucide à 7 onglets (Accueil, Joueur, Joueurs, Monde, Noël, Console, Paramètres), commandes joueurs, fling, Silent Aim, anti-kick et suivi des comptes et clés. Le loader Xeno télécharge la dernière version et la lance avec `loadstring` ; la version Studio s'utilise en LocalScript.",
       "features": [
         "Interface translucide à 7 onglets : Accueil, Joueur, Joueurs, Monde, Noël, Console, Paramètres",
-        "43 commandes (tape `help` dans la Console) : tp, tpto, follow, fling, flingall, dist, silentaim, aimfov, aimrange…",
+        "44 commandes (tape `help` dans la Console) : tp, tpto, follow, fling, flingall, dist, silentaim, wallbang, aimfov, aimrange…",
         "Silent Aim : hooks caméra / souris sous Xeno (ta caméra ne bouge pas), repli « mode caméra » en Studio",
+        "Tirer à travers les murs (wallbang) : les raycasts de tir traversent les murs jusqu'aux joueurs tant qu'une arme est équipée (Xeno)",
         "Onglet Joueurs : lignes triées par nom avec distance et boutons TP, Suivre, Fling et Fling moi",
         "Fling renforcé : PhysicsRepRootRef (Xeno) + repli collision, cible projetée loin de toi, résultat réel vérifié (studs ou échec affiché)",
         "Utilise le RemoteEvent NeonChristmasFling s'il est installé (fling serveur fiable)",
@@ -41,6 +42,7 @@
             "`tp <joueur>` · `tp <x> <y> <z>` · `tpto <joueur>`",
             "`follow <joueur>` / `follow off` · `dist <joueur>` · `players`",
             "`fling [joueur|all|moi] [puissance]` · `flingall [puissance]`",
+            "`wallbang on|off` (alias `traversemurs`, `tirermurs`) : tirs à travers les murs, arme équipée (Xeno)",
             "`resetall` remet tous les réglages par défaut (Silent Aim compris)"
           ]
         }
@@ -49,14 +51,15 @@
         "Xeno : le Silent Aim est silencieux grâce à `hookmetamethod` (Camera.CFrame, ViewportPointToRay, Mouse.Hit…). Studio : la caméra est orientée vers la cible et le statut affiche « mode caméra ».",
         "La cible est l'autre joueur vivant le plus proche du centre de la visée, dans le cône et la portée choisis (tous rôles confondus).",
         "Le fling affiche le mode utilisé et la distance réelle : il ne prétend plus avoir réussi sans effet.",
+        "Wallbang : ne fonctionne que si le jeu fait sa détection de tir côté client (sinon le serveur garde le dernier mot) et seulement sous Xeno ; en Studio, l'option est indisponible.",
         "Le panneau n'affiche pas les rôles : c'est le script autonome « Neon Fling + Rôles » qui s'en charge.",
         "À utiliser uniquement sur ton propre jeu."
       ],
       "loaderFile": "neon-christmas-loader.luau",
       "loaderLabel": "Loader Xeno (loadstring)",
       "mirrors": [
-        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/o1e6j0.luau" },
-        { "label": "dpaste.com", "url": "https://dpaste.com/H2JMABNWG.txt" }
+        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/gulej4.luau" },
+        { "label": "dpaste.com", "url": "https://dpaste.com/22ELW9ZHS.txt" }
       ],
       "files": [
         {
