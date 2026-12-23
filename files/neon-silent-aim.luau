@@ -384,17 +384,21 @@ local function installWallbangHooks()
 end
 
 -- Les hooks ne sont installés qu'une fois, même si le script est relancé.
-if not shared.hooksDone then
-	shared.hooksDone = true
+if not shared.wallHooksDone then
+	shared.wallHooksDone = true
+	pcall(function() installWallbangHooks() end)
+end
+if not shared.aimHooksDone then
 	local okAim = false
 	pcall(function() okAim = installAimHooks() end)
-	local okWall = false
-	pcall(function() okWall = installWallbangHooks() end)
-	shared.hooksOk = okAim or okWall
+	if okAim then
+		shared.aimHooksDone = true
+		shared.hooksOk = true
+	end
 	-- Repli sans hooks (Studio) : orientation de la caméra vers la cible.
 	if not okAim then
 		RunService:BindToRenderStep("NSA_AimFallback", Enum.RenderPriority.Camera.Value + 1, function()
-			if shared.enabled and shared.holding and shared.targetPos then
+			if not shared.hooksOk and shared.enabled and shared.holding and shared.targetPos then
 				local cam = Workspace.CurrentCamera
 				if cam then
 					local cp = rawCamCF(cam).Position
@@ -524,6 +528,12 @@ end)
 local espClock = 0
 local lastArmed = nil
 local aimConn = RunService.RenderStepped:Connect(function(dt)
+	-- La caméra peut apparaître après le lancement : on réessaie les hooks du silent aim.
+	if not shared.aimHooksDone then
+		local okAim = false
+		pcall(function() okAim = installAimHooks() end)
+		if okAim then shared.aimHooksDone = true; shared.hooksOk = true end
+	end
 	shared.holding = shared.enabled and (
 		UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
 		or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
