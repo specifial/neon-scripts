@@ -1,7 +1,7 @@
 --!nonstrict
 --==============================================================
 --  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
---  v1.2 - Un seul bouton, sans menu ni clé :
+--  v1.3 - Boutons déplaçables, sans menu ni clé :
 --    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
 --      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
 --    - Tire à travers les murs (wallbang) : les raycasts de tir
@@ -9,6 +9,8 @@
 --    - ESP à travers les murs : contour + nom + distance sur chaque joueur.
 --    - Anti Katana (Rivals) : ton arme se range face à une Katana qui te
 --      fait face (anti-Deflect) et tu esquives ses coups à courte portée.
+--    - AUTO KILL : second bouton, te téléporte sur les joueurs et
+--      active ton arme automatiquement.
 --    - Le combat ne s'active QUE pendant un clic gauche ou droit maintenu.
 --  À utiliser uniquement sur ton propre jeu.
 --==============================================================
@@ -37,11 +39,12 @@ if type(genv.__NSA_Cleanup) == "function" then
 end
 local shared = genv.__NSA_State
 if type(shared) ~= "table" then
-	shared = { enabled = false, holding = false, target = nil, targetPart = nil, targetPos = nil, hooksDone = false, hooksOk = false }
+	shared = { enabled = false, holding = false, autoKill = false, target = nil, targetPart = nil, targetPos = nil, hooksDone = false, hooksOk = false }
 	genv.__NSA_State = shared
 end
 shared.enabled = false
 shared.holding = false
+shared.autoKill = false
 shared.target, shared.targetPart, shared.targetPos = nil, nil, nil
 
 local function uiParent()
@@ -144,9 +147,10 @@ local function aimPartOf(pl)
 	if not ch then return nil end
 	local head = ch:FindFirstChild("Head")
 	if head and head:IsA("BasePart") then return head end
+	local torso = ch:FindFirstChild("UpperTorso")
+	if torso and torso:IsA("BasePart") then return torso end
 	local hrp = ch:FindFirstChild("HumanoidRootPart")
 	if hrp and hrp:IsA("BasePart") then return hrp end
-	if head and head:IsA("BasePart") then return head end
 	return nil
 end
 
@@ -162,6 +166,13 @@ local function predictPos(part)
 		pos += vel * lead
 	end
 	return pos
+end
+
+-- Position de visée recalculée à l'instant du hook (plus fraîche qu'une frame).
+shared.aimPos = function()
+	local part = shared.targetPart
+	if part and part.Parent then return predictPos(part) end
+	return shared.targetPos
 end
 
 local lockedTarget, lockedPart
@@ -234,10 +245,21 @@ local function installAimHooks()
 		if type(ret) == "function" then old = ret end
 		return old
 	end
+	-- Position de visée fraîche (recalculée à chaque lecture, pas à chaque frame).
+	local function hookAimPos()
+		local fn = shared.aimPos
+		if fn then
+			local ok, pos = pcall(fn)
+			if ok and typeof(pos) == "Vector3" then return pos end
+		end
+		return shared.targetPos
+	end
 	-- Camera.CFrame : les scripts du jeu visent la cible ; le module caméra garde la vraie CFrame.
 	aimCamIndex = hookMeta(cam, "__index", function(callOld)
 		return function(self, prop)
-			if prop == "CFrame" and shared.enabled and shared.holding and shared.targetPos and self == Workspace.CurrentCamera then
+			local aimPos
+			if shared.enabled and shared.holding then aimPos = hookAimPos() end
+			if prop == "CFrame" and aimPos and self == Workspace.CurrentCamera then
 				local real = callOld(self, prop)
 				if not real then return real end
 				if debug and debug.info then
@@ -246,7 +268,7 @@ local function installAimHooks()
 						return real
 					end
 				end
-				if (shared.targetPos - real.Position).Magnitude > 0.01 then return CFrame.lookAt(real.Position, shared.targetPos) end
+				if (aimPos - real.Position).Magnitude > 0.01 then return CFrame.lookAt(real.Position, aimPos) end
 				return real
 			end
 			return callOld(self, prop)
@@ -255,11 +277,13 @@ local function installAimHooks()
 	if aimCamIndex then okAny = true end
 	local okName = hookMeta(cam, "__namecall", function(callOld)
 		return function(self, ...)
-			if shared.enabled and shared.holding and shared.targetPos and self == Workspace.CurrentCamera then
+			local aimPos
+			if shared.enabled and shared.holding then aimPos = hookAimPos() end
+			if aimPos and self == Workspace.CurrentCamera then
 				local okM, method = pcall(getnamecallmethod)
 				if okM and (method == "ViewportPointToRay" or method == "ScreenPointToRay") then
 					local origin = rawCamCF(self).Position
-					local dir = shared.targetPos - origin
+					local dir = aimPos - origin
 					if dir.Magnitude > 0.001 then return Ray.new(origin, dir.Unit) end
 				end
 			end
@@ -267,21 +291,23 @@ local function installAimHooks()
 		end
 	end)
 	if okName then okAny = true end
-	-- Souris : Hit, HitPosition, Target, UnitRay, Ray et TargetSurface.
+	-- Souris : Hit, HitPosition, Target, UnitRay, Ray, TargetSurface, X et Y.
 	local mouse = player:GetMouse()
 	if mouse then
 		local okMouse = hookMeta(mouse, "__index", function(callOld)
 			return function(self, prop)
-				if shared.enabled and shared.holding and shared.targetPos and self == mouse then
+				local aimPos
+				if shared.enabled and shared.holding then aimPos = hookAimPos() end
+				if aimPos and self == mouse then
 					local origin = rawCamCF(Workspace.CurrentCamera).Position
-					local dir = shared.targetPos - origin
+					local dir = aimPos - origin
 					local mag = dir.Magnitude
 					if mag > 0.001 then
 						local unit = dir / mag
 						if prop == "Hit" then
-							return CFrame.lookAt(shared.targetPos, shared.targetPos + unit)
+							return CFrame.lookAt(aimPos, aimPos + unit)
 						elseif prop == "HitPosition" then
-							return shared.targetPos
+							return aimPos
 						elseif prop == "Target" then
 							return shared.targetPart
 						elseif prop == "UnitRay" then
@@ -290,6 +316,13 @@ local function installAimHooks()
 							return Ray.new(origin, unit * 1000)
 						elseif prop == "TargetSurface" then
 							return Enum.NormalId.Front
+						elseif prop == "X" or prop == "Y" then
+							local cam = Workspace.CurrentCamera
+							if cam then
+								local sp = cam:WorldToViewportPoint(aimPos)
+								if prop == "X" then return math.floor(sp.X) end
+								return math.floor(sp.Y)
+							end
 						end
 					end
 				end
@@ -298,6 +331,25 @@ local function installAimHooks()
 		end)
 		if okMouse then okAny = true end
 	end
+	-- UserInputService:GetMouseLocation() : même redirection vers la cible.
+	local uis = UserInputService
+	local okUis = hookMeta(uis, "__namecall", function(callOld)
+		return function(self, ...)
+			if shared.enabled and shared.holding and self == uis then
+				local okM, method = pcall(getnamecallmethod)
+				if okM and method == "GetMouseLocation" then
+					local aimPos = hookAimPos()
+					local cam = Workspace.CurrentCamera
+					if aimPos and cam then
+						local sp = cam:WorldToViewportPoint(aimPos)
+						return Vector2.new(sp.X, sp.Y)
+					end
+				end
+			end
+			return callOld(self, ...)
+		end
+	end)
+	if okUis then okAny = true end
 	return okAny
 end
 
@@ -554,7 +606,7 @@ local katanaConn = RunService.Heartbeat:Connect(function()
 end)
 
 --==============================================================
---  INTERFACE : UN SEUL BOUTON DÉPLAÇABLE
+--  INTERFACE : BOUTONS DÉPLAÇABLES
 --==============================================================
 local gui = Instance.new("ScreenGui")
 gui.Name = "NeonSilentAim"
@@ -605,6 +657,48 @@ sub.TextColor3 = Color3.fromRGB(150, 186, 220)
 sub.Text = "OFF · clique pour activer"
 sub.Parent = btn
 
+local killBtn = Instance.new("TextButton")
+killBtn.Name = "AutoKill"
+killBtn.Size = UDim2.fromOffset(164, 54)
+killBtn.Position = UDim2.new(1, -184, 0.5, 74)
+killBtn.BackgroundColor3 = Color3.fromRGB(8, 22, 48)
+killBtn.BackgroundTransparency = 0.05
+killBtn.Text = ""
+killBtn.AutoButtonColor = false
+killBtn.BorderSizePixel = 0
+killBtn.Active = true
+killBtn.Parent = gui
+local killCorner = Instance.new("UICorner")
+killCorner.CornerRadius = UDim.new(0, 14)
+killCorner.Parent = killBtn
+local killStroke = Instance.new("UIStroke")
+killStroke.Color = Color3.fromRGB(255, 84, 104)
+killStroke.Thickness = 1.6
+killStroke.Transparency = 0.15
+killStroke.Parent = killBtn
+
+local killTitle = Instance.new("TextLabel")
+killTitle.Name = "Title"
+killTitle.BackgroundTransparency = 1
+killTitle.Size = UDim2.new(1, -16, 0, 20)
+killTitle.Position = UDim2.fromOffset(8, 8)
+killTitle.Font = Enum.Font.GothamBold
+killTitle.TextSize = 14
+killTitle.TextColor3 = Color3.fromRGB(238, 250, 255)
+killTitle.Text = "💀 AUTO KILL"
+killTitle.Parent = killBtn
+
+local killSub = Instance.new("TextLabel")
+killSub.Name = "Sub"
+killSub.BackgroundTransparency = 1
+killSub.Size = UDim2.new(1, -16, 0, 18)
+killSub.Position = UDim2.fromOffset(8, 28)
+killSub.Font = Enum.Font.Gotham
+killSub.TextSize = 11
+killSub.TextColor3 = Color3.fromRGB(150, 186, 220)
+killSub.Text = "OFF · TP + attaque auto"
+killSub.Parent = killBtn
+
 local function updateButton()
 	if not btn.Parent then return end
 	if shared.enabled then
@@ -647,30 +741,58 @@ local function setEnabled(on)
 	updateButton()
 end
 
--- Clic = activer / couper ; glisser = déplacer le bouton.
-local dragging, dragStart, startPos, moved = false, nil, nil, false
-local function beginDrag(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		dragging, moved = true, false
-		dragStart = input.Position
-		startPos = btn.Position
+local function updateKillButton()
+	if not killBtn.Parent then return end
+	if shared.autoKill then
+		killBtn.BackgroundColor3 = Color3.fromRGB(32, 8, 18)
+		killStroke.Color = Color3.fromRGB(255, 84, 104)
+		killTitle.TextColor3 = Color3.fromRGB(255, 120, 140)
+		killTitle.Text = "💀 AUTO KILL · ON"
+		killSub.Text = shared.target and ("TP sur " .. shared.target.Name) or "TP + attaque automatiques"
+		killSub.TextColor3 = Color3.fromRGB(255, 120, 140)
+	else
+		killBtn.BackgroundColor3 = Color3.fromRGB(8, 22, 48)
+		killStroke.Color = Color3.fromRGB(255, 84, 104)
+		killTitle.TextColor3 = Color3.fromRGB(238, 250, 255)
+		killTitle.Text = "💀 AUTO KILL"
+		killSub.Text = "OFF · TP + attaque auto"
+		killSub.TextColor3 = Color3.fromRGB(150, 186, 220)
 	end
 end
-btn.InputBegan:Connect(beginDrag)
-btn.InputEnded:Connect(function(input)
-	if not dragging then return end
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		if not moved then setEnabled(not shared.enabled) end
-		dragging = false
-	end
-end)
-local dragConn = UserInputService.InputChanged:Connect(function(input)
-	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-		local delta = input.Position - dragStart
-		if math.abs(delta.X) + math.abs(delta.Y) > 6 then moved = true end
-		btn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-	end
-end)
+
+local function setAutoKill(on)
+	shared.autoKill = on and true or false
+	updateKillButton()
+end
+
+-- Clic = activer / couper ; glisser = déplacer le bouton.
+local dragConns = {}
+local function makeDraggable(button, onToggle)
+	local dragging, dragStart, startPos, moved = false, nil, nil, false
+	table.insert(dragConns, button.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging, moved = true, false
+			dragStart = input.Position
+			startPos = button.Position
+		end
+	end))
+	table.insert(dragConns, button.InputEnded:Connect(function(input)
+		if not dragging then return end
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			if not moved then onToggle() end
+			dragging = false
+		end
+	end))
+	table.insert(dragConns, UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			if math.abs(delta.X) + math.abs(delta.Y) > 6 then moved = true end
+			button.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end))
+end
+makeDraggable(btn, function() setEnabled(not shared.enabled) end)
+makeDraggable(killBtn, function() setAutoKill(not shared.autoKill) end)
 
 --==============================================================
 --  BOUCLE : cible, maintien souris, ESP
@@ -712,14 +834,65 @@ local aimConn = RunService.RenderStepped:Connect(function(dt)
 	end
 end)
 
+--==============================================================
+--  AUTO KILL : téléportation sur le joueur + activation de l'arme
+--==============================================================
+local lastKill = 0
+local killConn = RunService.Heartbeat:Connect(function()
+	if not shared.autoKill then return end
+	local now = os.clock()
+	if now - lastKill < 0.15 then return end
+	lastKill = now
+	local ch = player.Character
+	local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	if not (hrp and hum and hum.Health > 0) then return end
+	-- Cible : celle du silent aim si elle est valide, sinon la plus proche.
+	local dest = shared.targetPart
+	if not (dest and dest.Parent) then
+		local bestDist
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl ~= player then
+				local tch = pl.Character
+				local thum = tch and tch:FindFirstChildOfClass("Humanoid")
+				local thrp = tch and tch:FindFirstChild("HumanoidRootPart")
+				if thum and thum.Health > 0 and thrp then
+					local d = (thrp.Position - hrp.Position).Magnitude
+					if not bestDist or d < bestDist then dest, bestDist = thrp, d end
+				end
+			end
+		end
+	end
+	if not dest then return end
+	pcall(function()
+		hrp.CFrame = dest.CFrame * CFrame.new(0, 0, 2)
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+	end)
+	local tool = hum:FindFirstChildOfClass("Tool")
+	if not tool and not savedTool then
+		local bp = player:FindFirstChild("Backpack")
+		if bp then
+			for _, t in ipairs(bp:GetChildren()) do
+				if t:IsA("Tool") then tool = t; break end
+			end
+			if tool then pcall(function() hum:EquipTool(tool) end) end
+		end
+	end
+	if tool then pcall(function() tool:Activate() end) end
+end)
+
 local function cleanup()
 	pcall(function() aimConn:Disconnect() end)
 	pcall(function() katanaConn:Disconnect() end)
-	pcall(function() dragConn:Disconnect() end)
+	pcall(function() killConn:Disconnect() end)
+	for _, c in ipairs(dragConns) do pcall(function() c:Disconnect() end) end
 	pcall(function() if watchConn then watchConn:Disconnect() end end)
+	shared.autoKill = false
 	pcall(restoreTool)
 	clearAllEsp()
 	pcall(function() gui:Destroy() end)
 end
 genv.__NSA_Cleanup = cleanup
 updateButton()
+updateKillButton()

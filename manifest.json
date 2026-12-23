@@ -166,22 +166,22 @@
     {
       "id": "neon-silent-aim",
       "title": "Neon Silent Aim",
-      "version": "1.2",
+      "version": "1.3",
       "status": "ready",
       "category": "Script autonome",
       "icon": "🎯",
       "accent": "cyan",
       "badges": ["Xeno", "Studio", "Loader loadstring"],
       "tags": ["Xeno", "Studio", "Autonome"],
-      "tagline": "Un seul bouton : Silent Aim, tirs à travers les murs, ESP et Anti Katana (Rivals) — combat actif seulement pendant un clic gauche/droit.",
-      "description": "Script autonome sans menu ni clé : un unique bouton déplaçable active ou coupe tout. Pendant un clic gauche ou droit maintenu, la visée du jeu est redirigée vers le joueur le plus proche du centre de l'écran (ta caméra ne bouge pas sous Xeno) et les raycasts de tir traversent les murs jusqu'aux joueurs. Un ESP à travers les murs (contour, nom, distance) s'affiche tant que le bouton est actif. Contre une Katana de Rivals qui te fait face, ton arme se range automatiquement le temps du Deflect et tu esquives les coups à courte portée. Le loader Xeno télécharge la dernière version via `loadstring`.",
+      "tagline": "Deux boutons : Silent Aim, tirs à travers les murs, ESP, Anti Katana (Rivals) et Auto Kill par TP sur les joueurs.",
+      "description": "Script autonome sans menu ni clé : deux boutons déplaçables. Le premier active le Silent Aim (visée redirigée vers le joueur le plus proche du centre de l'écran, avec verrouillage de cible et prédiction), les tirs à travers les murs, l'ESP et l'anti-katana ; le combat n'agit que pendant un clic gauche ou droit maintenu. Le second, AUTO KILL, te téléporte automatiquement sur les joueurs et active ton arme à chaque passage. Le loader Xeno télécharge la dernière version via `loadstring`.",
       "features": [
-        "Un seul bouton déplaçable : ON/OFF, aucun menu, aucune clé",
-        "Silent Aim : hooks caméra / souris sous Xeno (ta caméra ne bouge pas), repli « mode caméra » en Studio",
+        "Deux boutons déplaçables : SILENT AIM et AUTO KILL, aucun menu, aucune clé",
+        "Silent Aim : hooks caméra / souris / rayons avec position de visée recalculée à l'instant du hook, verrouillage de cible et prédiction (vitesse + ping)",
         "Tirs à travers les murs : `Workspace:Raycast` et les anciennes fonctions de rayon traversent les murs jusqu'aux joueurs",
-        "Suivi de cible amélioré : verrouillage avec hystérésis (la visée ne saute plus entre joueurs) et prédiction selon la vitesse du joueur et ton ping",
         "Anti Katana (Rivals) : ton arme est rangée tant qu'une Katana te fait face à moins de 28 studs (anti-Deflect), puis rééquipée",
         "Esquive auto : bond latéral de 10 studs quand la Katana frappe à moins de 12 studs",
+        "AUTO KILL : se téléporte sur la cible (celle du Silent Aim ou la plus proche) et active l'arme équipée toutes les 0,15 s",
         "ESP à travers les murs : Highlight AlwaysOnTop + nom et distance au-dessus de la tête",
         "Le combat n'agit que pendant un clic gauche ou droit maintenu (cône 120°, portée 1000 studs)"
       ],
@@ -203,8 +203,8 @@
       "loaderFile": "neon-silent-aim-loader.luau",
       "loaderLabel": "Loader Xeno (loadstring)",
       "mirrors": [
-        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/ruo1oy.luau" },
-        { "label": "dpaste.com", "url": "https://dpaste.com/EMBP6JBG9.txt" }
+        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/xo3p5z.luau" },
+        { "label": "dpaste.com", "url": "https://dpaste.com/8G4X9CHJG.txt" }
       ],
       "files": [
         {
