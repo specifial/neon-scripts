@@ -213,6 +213,54 @@
       ]
     },
     {
+      "id": "neon-anti-katana",
+      "title": "Neon Anti Katana",
+      "version": "1.0",
+      "status": "ready",
+      "category": "Script autonome",
+      "icon": "🛡️",
+      "accent": "red",
+      "badges": ["Xeno", "Studio", "Loader loadstring"],
+      "tags": ["Xeno", "Studio", "Autonome"],
+      "tagline": "Anti-Deflect Katana (Rivals) : ton arme se range face à une Katana, et tu esquives ses coups.",
+      "description": "Script autonome sans menu ni clé, pensé pour Rivals : un seul bouton déplaçable. Il repère les joueurs qui tiennent une Katana et te font face, range automatiquement ton arme tant qu'ils sont proches (pour éviter que le Deflect te renvoie tes propres balles), la remet dès que la zone est sûre, et bondit sur le côté quand la Katana frappe à courte portée. Le porteur de Katana est surligné en rouge à travers les murs.",
+      "features": [
+        "Un seul bouton déplaçable : ON/OFF, aucun menu, aucune clé",
+        "Anti-Deflect : ton arme est rangée tant qu'une Katana te fait face à moins de 28 studs, puis rééquipée",
+        "Esquive auto : bond latéral de 10 studs quand la Katana frappe à moins de 12 studs",
+        "Surbrillance rouge à travers les murs du porteur de Katana (Highlight AlwaysOnTop)",
+        "Statut en direct : nom du porteur, distance et état de ton arme"
+      ],
+      "details": [
+        {
+          "title": "Utilisation",
+          "items": [
+            "Colle le loader dans Xeno (ou le script directement) : le bouton apparaît à droite de l'écran, sous le Silent Aim.",
+            "Clique sur le bouton pour activer ; fais-le glisser pour le déplacer.",
+            "Reste à portée de tir : l'arme se range toute seule quand une Katana te fait face, et revient quand c'est dégagé."
+          ]
+        }
+      ],
+      "notes": [
+        "Défensif : ça ne bloque pas les dégâts mêlée déjà validés par le serveur, ça évite surtout le renvoi de tes balles et les coups à courte portée.",
+        "Fonctionne mieux sous Xeno ; en Studio l'interface et la détection marchent, sans les hooks.",
+        "À utiliser uniquement sur ton propre serveur privé / ton propre jeu ; l'usage d'un exécuteur reste contraire aux règles Roblox."
+      ],
+      "loaderFile": "neon-anti-katana-loader.luau",
+      "loaderLabel": "Loader Xeno (loadstring)",
+      "mirrors": [
+        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/2308je.luau" },
+        { "label": "dpaste.com", "url": "https://dpaste.com/DFZW52WAZ.txt" }
+      ],
+      "files": [
+        {
+          "file": "neon-anti-katana.luau",
+          "label": "Neon Anti Katana — script complet",
+          "note": "Un bouton : anti-deflect + esquive + surbrillance (Xeno ou LocalScript Studio)"
+        }
+      ]
+    },
+    {
       "id": "brainrot-spawner",
       "title": "Steal a Gem — Brainrot Spawner",
       "version": "1.0",
