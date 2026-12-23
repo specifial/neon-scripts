@@ -1,0 +1,556 @@
+--!nonstrict
+--==============================================================
+--  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
+--  v1.0 - Un seul bouton, sans menu ni clé :
+--    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
+--      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
+--    - Tire à travers les murs (wallbang) : les raycasts de tir
+--      traversent les murs jusqu'aux joueurs.
+--    - ESP à travers les murs : contour + nom + distance sur chaque joueur.
+--    - Tout ne s'active QUE pendant un clic gauche ou droit maintenu.
+--  À utiliser uniquement sur ton propre jeu.
+--==============================================================
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local FOV = 120        -- cône de visée en degrés
+local RANGE = 1000     -- portée en studs
+local ESP_COLOR = Color3.fromRGB(255, 84, 104)
+local ESP_OUTLINE = Color3.fromRGB(103, 232, 255)
+
+--==============================================================
+--  ÉTAT PARTAGÉ ENTRE EXÉCUTIONS (les hooks survivent au re-run)
+--==============================================================
+local genv = (typeof(getgenv) == "function" and getgenv()) or _G
+if type(genv.__NSA_Cleanup) == "function" then
+	pcall(genv.__NSA_Cleanup)
+	genv.__NSA_Cleanup = nil
+end
+local shared = genv.__NSA_State
+if type(shared) ~= "table" then
+	shared = { enabled = false, holding = false, target = nil, targetPart = nil, targetPos = nil, hooksDone = false, hooksOk = false }
+	genv.__NSA_State = shared
+end
+shared.enabled = false
+shared.holding = false
+shared.target, shared.targetPart, shared.targetPos = nil, nil, nil
+
+local function uiParent()
+	local ok, hui = pcall(function() return gethui() end)
+	if ok and typeof(hui) == "Instance" then return hui end
+	local ok2, cg = pcall(function() return game:GetService("CoreGui") end)
+	if ok2 and typeof(cg) == "Instance" then
+		local writable = pcall(function()
+			local probe = Instance.new("Folder")
+			probe.Parent = cg
+			probe:Destroy()
+		end)
+		if writable then return cg end
+	end
+	return playerGui
+end
+
+-- Supprime l'ancienne interface si elle existe encore.
+pcall(function()
+	local parent = uiParent()
+	local old = parent:FindFirstChild("NeonSilentAim")
+	if old then old:Destroy() end
+end)
+
+--==============================================================
+--  ESP À TRAVERS LES MURS (Highlight AlwaysOnTop + étiquette)
+--==============================================================
+local espTagName, espHlName = "NSA_Tag", "NSA_Highlight"
+local function clearEsp(pl)
+	local ch = pl and pl.Character
+	if not ch then return end
+	for _, name in ipairs({ espTagName, espHlName }) do
+		local d = ch:FindFirstChild(name)
+		if d then pcall(function() d:Destroy() end) end
+	end
+end
+local function clearAllEsp()
+	for _, pl in ipairs(Players:GetPlayers()) do clearEsp(pl) end
+end
+local function ensureEsp(pl)
+	if pl == player then return end
+	local ch = pl.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	local head = ch and ch:FindFirstChild("Head")
+	if not (ch and hum and head) then return end
+	local hl = ch:FindFirstChild(espHlName)
+	if not hl then
+		hl = Instance.new("Highlight")
+		hl.Name = espHlName
+		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		hl.FillTransparency = 0.65
+		hl.OutlineTransparency = 0
+		hl.Parent = ch
+	end
+	hl.FillColor = (pl == shared.target) and Color3.fromRGB(255, 214, 102) or ESP_COLOR
+	hl.OutlineColor = ESP_OUTLINE
+	local tag = head:FindFirstChild(espTagName)
+	if not tag then
+		tag = Instance.new("BillboardGui")
+		tag.Name = espTagName
+		tag.AlwaysOnTop = true
+		tag.Size = UDim2.fromOffset(170, 34)
+		tag.StudsOffset = Vector3.new(0, 2.2, 0)
+		tag.Parent = head
+		local t = Instance.new("TextLabel")
+		t.Name = "Text"
+		t.BackgroundTransparency = 1
+		t.Size = UDim2.new(1, 0, 1, 0)
+		t.Font = Enum.Font.GothamBold
+		t.TextSize = 13
+		t.TextColor3 = Color3.fromRGB(238, 250, 255)
+		t.TextStrokeTransparency = 0.35
+		t.TextStrokeColor3 = Color3.fromRGB(3, 14, 32)
+		t.Parent = tag
+	end
+	local label = tag:FindFirstChild("Text")
+	if label then
+		local myHrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		local dist = myHrp and math.floor((head.Position - myHrp.Position).Magnitude + 0.5) or 0
+		label.Text = ("%s  ·  %d studs"):format(pl.Name, dist)
+		label.TextColor3 = (pl == shared.target) and Color3.fromRGB(255, 214, 102) or Color3.fromRGB(238, 250, 255)
+	end
+end
+
+--==============================================================
+--  SILENT AIM (hooks Xeno, repli caméra) - actif seulement en visée
+--==============================================================
+local aimCamIndex
+local function rawCamCF(cam)
+	if aimCamIndex then
+		local ok, cf = pcall(aimCamIndex, cam, "CFrame")
+		if ok and typeof(cf) == "CFrame" then return cf end
+	end
+	return cam.CFrame
+end
+
+local function aimPartOf(pl)
+	local ch = pl and pl.Character
+	if not ch then return nil end
+	local head = ch:FindFirstChild("Head")
+	if head and head:IsA("BasePart") then return head end
+	local hrp = ch:FindFirstChild("HumanoidRootPart")
+	if hrp and hrp:IsA("BasePart") then return hrp end
+	if head and head:IsA("BasePart") then return head end
+	return nil
+end
+
+local function aimFind()
+	if not (shared.enabled and shared.holding) then return nil, nil, nil end
+	local cam = Workspace.CurrentCamera
+	if not cam then return nil, nil, nil end
+	local camCF = rawCamCF(cam)
+	local camPos, look = camCF.Position, camCF.LookVector
+	local halfFov = math.rad(math.clamp(FOV, 10, 180) * 0.5)
+	local bestDot = math.cos(halfFov)
+	local best, bestPart, bestPos = nil, nil, nil
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= player then
+			local ch = pl.Character
+			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				local part = aimPartOf(pl)
+				if part then
+					local to = part.Position - camPos
+					local dist = to.Magnitude
+					if dist > 1 and dist <= RANGE then
+						local dot = look:Dot(to / dist)
+						if dot >= bestDot then best, bestPart, bestPos, bestDot = pl, part, part.Position, dot end
+					end
+				end
+			end
+		end
+	end
+	return best, bestPart, bestPos
+end
+
+local function installAimHooks()
+	if typeof(hookmetamethod) ~= "function" then return false end
+	local cam = Workspace.CurrentCamera
+	if not cam then return false end
+	local okAny = false
+	local function hookMeta(obj, mm, makeHook)
+		local prev = nil
+		if typeof(getrawmetatable) == "function" then
+			local ok, mt = pcall(getrawmetatable, obj)
+			if ok and type(mt) == "table" then prev = rawget(mt, mm) end
+		end
+		local old = type(prev) == "function" and prev or nil
+		local function callOld(...)
+			if old then return old(...) end
+			return nil
+		end
+		local ok, ret = pcall(hookmetamethod, obj, mm, makeHook(callOld))
+		if not ok then return nil end
+		if type(ret) == "function" then old = ret end
+		return old
+	end
+	-- Camera.CFrame : les scripts du jeu visent la cible ; le module caméra garde la vraie CFrame.
+	aimCamIndex = hookMeta(cam, "__index", function(callOld)
+		return function(self, prop)
+			if prop == "CFrame" and shared.enabled and shared.holding and shared.targetPos and self == Workspace.CurrentCamera then
+				local real = callOld(self, prop)
+				if not real then return real end
+				if debug and debug.info then
+					local src = debug.info(2, "s")
+					if type(src) == "string" and (string.find(src, "PlayerModule", 1, true) or string.find(src, "CameraModule", 1, true) or string.find(src, "ControlModule", 1, true)) then
+						return real
+					end
+				end
+				if (shared.targetPos - real.Position).Magnitude > 0.01 then return CFrame.lookAt(real.Position, shared.targetPos) end
+				return real
+			end
+			return callOld(self, prop)
+		end
+	end)
+	if aimCamIndex then okAny = true end
+	local okName = hookMeta(cam, "__namecall", function(callOld)
+		return function(self, ...)
+			if shared.enabled and shared.holding and shared.targetPos and self == Workspace.CurrentCamera then
+				local okM, method = pcall(getnamecallmethod)
+				if okM and (method == "ViewportPointToRay" or method == "ScreenPointToRay") then
+					local origin = rawCamCF(self).Position
+					local dir = shared.targetPos - origin
+					if dir.Magnitude > 0.001 then return Ray.new(origin, dir.Unit) end
+				end
+			end
+			return callOld(self, ...)
+		end
+	end)
+	if okName then okAny = true end
+	-- Souris : Hit, HitPosition, Target, UnitRay, Ray et TargetSurface.
+	local mouse = player:GetMouse()
+	if mouse then
+		local okMouse = hookMeta(mouse, "__index", function(callOld)
+			return function(self, prop)
+				if shared.enabled and shared.holding and shared.targetPos and self == mouse then
+					local origin = rawCamCF(Workspace.CurrentCamera).Position
+					local dir = shared.targetPos - origin
+					local mag = dir.Magnitude
+					if mag > 0.001 then
+						local unit = dir / mag
+						if prop == "Hit" then
+							return CFrame.lookAt(shared.targetPos, shared.targetPos + unit)
+						elseif prop == "HitPosition" then
+							return shared.targetPos
+						elseif prop == "Target" then
+							return shared.targetPart
+						elseif prop == "UnitRay" then
+							return Ray.new(origin, unit)
+						elseif prop == "Ray" then
+							return Ray.new(origin, unit * 1000)
+						elseif prop == "TargetSurface" then
+							return Enum.NormalId.Front
+						end
+					end
+				end
+				return callOld(self, prop)
+			end
+		end)
+		if okMouse then okAny = true end
+	end
+	return okAny
+end
+
+--==============================================================
+--  TIRER À TRAVERS LES MURS (wallbang)
+--==============================================================
+local function isCharacterPart(part)
+	if not part then return false end
+	local model = part:FindFirstAncestorOfClass("Model")
+	while model do
+		if model:FindFirstChildOfClass("Humanoid") then return true end
+		model = model:FindFirstAncestorOfClass("Model")
+	end
+	return false
+end
+
+local function wallbangActive()
+	return shared.enabled and shared.holding
+end
+
+local function throughParams(params)
+	local p = RaycastParams.new()
+	if params then
+		pcall(function() p.CollisionGroup = params.CollisionGroup end)
+		pcall(function() p.IgnoreWater = params.IgnoreWater end)
+		pcall(function() p.RespectCanCollide = params.RespectCanCollide end)
+	end
+	local chars = {}
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= player and pl.Character then table.insert(chars, pl.Character) end
+	end
+	if #chars == 0 then return nil end
+	pcall(function() p.FilterType = Enum.RaycastFilterType.Include end)
+	pcall(function() if p.FilterType ~= Enum.RaycastFilterType.Include then p.FilterType = Enum.RaycastFilterType.Whitelist end end)
+	p.FilterDescendantsInstances = chars
+	return p
+end
+
+local function installWallbangHooks()
+	local installed = false
+	-- 1) Appels directs : Workspace.Raycast(...) et anciennes fonctions de rayon.
+	if typeof(hookfunction) == "function" then
+		pcall(function()
+			local oldRaycast
+			oldRaycast = hookfunction(Workspace.Raycast, function(self, origin, direction, params)
+				local res = oldRaycast(self, origin, direction, params)
+				if not wallbangActive() or not res or isCharacterPart(res.Instance) then return res end
+				if direction.Magnitude < 1 then return res end
+				local p = throughParams(params)
+				if not p then return res end
+				return oldRaycast(self, origin, direction, p) or res
+			end)
+			installed = true
+		end)
+		local function wrapLegacy(old)
+			return function(self, ray, ...)
+				local part, pos, normal, mat = old(self, ray, ...)
+				if not wallbangActive() or not part or isCharacterPart(part) then return part, pos, normal, mat end
+				local unit = ray.Direction.Unit
+				local total = ray.Direction.Magnitude
+				if unit.Magnitude < 0.5 or total < 1 then return part, pos, normal, mat end
+				local lp, lpos, ln, lm = part, pos, normal, mat
+				for _ = 1, 12 do
+					local travelled = (lpos - ray.Origin).Magnitude + 0.05
+					if travelled >= total then break end
+					local r2 = Ray.new(ray.Origin + unit * travelled, unit * (total - travelled))
+					local p2, pos2, n2, m2 = old(self, r2, ...)
+					if not p2 then return nil end
+					if isCharacterPart(p2) then return p2, pos2, n2, m2 end
+					lp, lpos, ln, lm = p2, pos2, n2, m2
+				end
+				return lp, lpos, ln, lm
+			end
+		end
+		for _, name in ipairs({ "FindPartOnRay", "FindPartOnRayWithIgnoreList", "FindPartOnRayWithWhitelist" }) do
+			pcall(function()
+				local old = Workspace[name]
+				if type(old) == "function" then hookfunction(old, wrapLegacy(old)); installed = true end
+			end)
+		end
+	end
+	-- 2) Appels méthode : workspace:Raycast(...) passe par __namecall.
+	if typeof(hookmetamethod) == "function" and typeof(getnamecallmethod) == "function" then
+		pcall(function()
+			local oldNamecall
+			oldNamecall = hookmetamethod(Workspace, "__namecall", function(self, ...)
+				local method = getnamecallmethod()
+				if self == Workspace and wallbangActive() then
+					if method == "Raycast" then
+						local origin, direction, params = ...
+						local res = oldNamecall(self, origin, direction, params)
+						if res and not isCharacterPart(res.Instance) then
+							local p = throughParams(params)
+							if p then return oldNamecall(self, origin, direction, p) or res end
+						end
+						return res
+					elseif method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist" then
+						local args = table.pack(...)
+						local ray = args[1]
+						local part, pos, normal, mat = oldNamecall(self, ...)
+						if not part or isCharacterPart(part) then return part, pos, normal, mat end
+						local unit = ray.Direction.Unit
+						local total = ray.Direction.Magnitude
+						if unit.Magnitude < 0.5 or total < 1 then return part, pos, normal, mat end
+						local lp, lpos, ln, lm = part, pos, normal, mat
+						for _ = 1, 12 do
+							local travelled = (lpos - ray.Origin).Magnitude + 0.05
+							if travelled >= total then break end
+							local r2 = Ray.new(ray.Origin + unit * travelled, unit * (total - travelled))
+							local p2, pos2, n2, m2 = oldNamecall(self, r2, table.unpack(args, 2, args.n))
+							if not p2 then return nil end
+							if isCharacterPart(p2) then return p2, pos2, n2, m2 end
+							lp, lpos, ln, lm = p2, pos2, n2, m2
+						end
+						return lp, lpos, ln, lm
+					end
+				end
+				return oldNamecall(self, ...)
+			end)
+			installed = true
+		end)
+	end
+	return installed
+end
+
+-- Les hooks ne sont installés qu'une fois, même si le script est relancé.
+if not shared.hooksDone then
+	shared.hooksDone = true
+	local okAim = false
+	pcall(function() okAim = installAimHooks() end)
+	local okWall = false
+	pcall(function() okWall = installWallbangHooks() end)
+	shared.hooksOk = okAim or okWall
+	-- Repli sans hooks (Studio) : orientation de la caméra vers la cible.
+	if not okAim then
+		RunService:BindToRenderStep("NSA_AimFallback", Enum.RenderPriority.Camera.Value + 1, function()
+			if shared.enabled and shared.holding and shared.targetPos then
+				local cam = Workspace.CurrentCamera
+				if cam then
+					local cp = rawCamCF(cam).Position
+					if (shared.targetPos - cp).Magnitude > 0.01 then
+						pcall(function() cam.CFrame = CFrame.lookAt(cp, shared.targetPos) end)
+					end
+				end
+			end
+		end)
+	end
+end
+
+--==============================================================
+--  INTERFACE : UN SEUL BOUTON DÉPLAÇABLE
+--==============================================================
+local gui = Instance.new("ScreenGui")
+gui.Name = "NeonSilentAim"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 90
+gui.Parent = uiParent()
+
+local btn = Instance.new("TextButton")
+btn.Name = "Toggle"
+btn.Size = UDim2.fromOffset(164, 54)
+btn.Position = UDim2.new(1, -184, 0.5, 0)
+btn.BackgroundColor3 = Color3.fromRGB(8, 22, 48)
+btn.BackgroundTransparency = 0.05
+btn.Text = ""
+btn.AutoButtonColor = false
+btn.BorderSizePixel = 0
+btn.Active = true
+btn.Parent = gui
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 14)
+corner.Parent = btn
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(103, 232, 255)
+stroke.Thickness = 1.6
+stroke.Transparency = 0.15
+stroke.Parent = btn
+
+local title = Instance.new("TextLabel")
+title.Name = "Title"
+title.BackgroundTransparency = 1
+title.Size = UDim2.new(1, -16, 0, 20)
+title.Position = UDim2.fromOffset(8, 8)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.TextColor3 = Color3.fromRGB(238, 250, 255)
+title.Text = "🎯 SILENT AIM"
+title.Parent = btn
+
+local sub = Instance.new("TextLabel")
+sub.Name = "Sub"
+sub.BackgroundTransparency = 1
+sub.Size = UDim2.new(1, -16, 0, 18)
+sub.Position = UDim2.fromOffset(8, 28)
+sub.Font = Enum.Font.Gotham
+sub.TextSize = 11
+sub.TextColor3 = Color3.fromRGB(150, 186, 220)
+sub.Text = "OFF · clique pour activer"
+sub.Parent = btn
+
+local function updateButton()
+	if not btn.Parent then return end
+	if shared.enabled then
+		btn.BackgroundColor3 = Color3.fromRGB(32, 8, 18)
+		stroke.Color = Color3.fromRGB(255, 84, 104)
+		title.TextColor3 = Color3.fromRGB(255, 120, 140)
+		if shared.holding then
+			title.Text = "🎯 SILENT AIM · TIR"
+			sub.Text = shared.target and ("Cible : " .. shared.target.Name) or "En visée…"
+			sub.TextColor3 = Color3.fromRGB(103, 232, 255)
+		else
+			title.Text = "🎯 SILENT AIM · ON"
+			sub.Text = "Maintiens clic gauche / droit"
+			sub.TextColor3 = Color3.fromRGB(255, 214, 102)
+		end
+	else
+		btn.BackgroundColor3 = Color3.fromRGB(8, 22, 48)
+		stroke.Color = Color3.fromRGB(103, 232, 255)
+		title.TextColor3 = Color3.fromRGB(238, 250, 255)
+		title.Text = "🎯 SILENT AIM"
+		sub.Text = "OFF · clique pour activer"
+		sub.TextColor3 = Color3.fromRGB(150, 186, 220)
+	end
+end
+
+local function setEnabled(on)
+	shared.enabled = on and true or false
+	if not shared.enabled then
+		shared.target, shared.targetPart, shared.targetPos = nil, nil, nil
+		clearAllEsp()
+	end
+	updateButton()
+end
+
+-- Clic = activer / couper ; glisser = déplacer le bouton.
+local dragging, dragStart, startPos, moved = false, nil, nil, false
+local function beginDrag(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging, moved = true, false
+		dragStart = input.Position
+		startPos = btn.Position
+	end
+end
+btn.InputBegan:Connect(beginDrag)
+btn.InputEnded:Connect(function(input)
+	if not dragging then return end
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		if not moved then setEnabled(not shared.enabled) end
+		dragging = false
+	end
+end)
+local dragConn = UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		if math.abs(delta.X) + math.abs(delta.Y) > 6 then moved = true end
+		btn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+--==============================================================
+--  BOUCLE : cible, maintien souris, ESP
+--==============================================================
+local espClock = 0
+local lastArmed = nil
+local aimConn = RunService.RenderStepped:Connect(function(dt)
+	shared.holding = shared.enabled and (
+		UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+		or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+	)
+	local pl, part, pos = aimFind()
+	shared.target, shared.targetPart, shared.targetPos = pl, part, pos
+	local armed = shared.enabled and shared.holding
+	if armed ~= lastArmed then
+		lastArmed = armed
+		updateButton()
+	end
+	-- ESP rafraîchi ~3 fois par seconde (seulement quand c'est activé).
+	espClock += dt or 0
+	if shared.enabled and espClock >= 0.3 then
+		espClock = 0
+		for _, p in ipairs(Players:GetPlayers()) do ensureEsp(p) end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if not p.Character then clearEsp(p) end
+		end
+	end
+end)
+
+local function cleanup()
+	pcall(function() aimConn:Disconnect() end)
+	pcall(function() dragConn:Disconnect() end)
+	clearAllEsp()
+	pcall(function() gui:Destroy() end)
+end
+genv.__NSA_Cleanup = cleanup
+updateButton()
