@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Scripts — scripts Xeno, Studio & import Nightfall</title>
+<meta name="description" content="Catalogue des scripts faits maison (Neon Christmas Panel, Neon Fling + Rôles, aide serveur, Brainrot Spawner) et des imports tiers signalés, comme Nightfall pour Prison Life en serveur privé : loaders, code, miroirs et SHA-256.">
+<meta name="theme-color" content="#050a18">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<canvas id="snow" aria-hidden="true"></canvas>
+<div class="aurora" aria-hidden="true"></div>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="hero-top">
+      <span class="kicker">🎄 Atelier de scripts</span>
+      <span class="updated" id="updatedAt"></span>
+    </div>
+    <h1>Neon <span class="grad">Scripts</span></h1>
+    <p class="lede">Tous les scripts qu'on a créés — prêts à copier dans <strong>Xeno</strong> ou <strong>Roblox Studio</strong> — ceux qui arrivent ensuite, et les <strong>imports tiers signalés</strong> comme <strong>Nightfall</strong> pour Prison Life en serveur privé.</p>
+    <div class="stats" id="stats"></div>
+    <div class="toolbar" role="search">
+      <label class="search">
+        <span aria-hidden="true">🔎</span>
+        <input id="search" type="search" placeholder="Rechercher un script, une commande, un fichier…  ( / )" autocomplete="off" spellcheck="false" aria-label="Rechercher">
+      </label>
+      <div class="filters" id="filters" role="group" aria-label="Filtres"></div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="cards" class="cards" aria-live="polite"></section>
+
+  <section class="howto" aria-labelledby="howtoTitle">
+    <h2 id="howtoTitle">Comment utiliser un script</h2>
+    <ol class="steps">
+      <li>
+        <span class="step-n">1</span>
+        <div>
+          <h3>Copie le loader</h3>
+          <p>Clique sur <strong>« Copier le loader »</strong> (ou télécharge le fichier <code>.luau</code>), colle-le dans Xeno puis exécute.</p>
+        </div>
+      </li>
+      <li>
+        <span class="step-n">2</span>
+        <div>
+          <h3>Le script se charge tout seul</h3>
+          <p>Le loader essaie chaque miroir (catbox puis dpaste), vérifie que le contenu est valide et le lance avec <code>loadstring</code>.</p>
+        </div>
+      </li>
+      <li>
+        <span class="step-n">3</span>
+        <div>
+          <h3>Envie de Studio ?</h3>
+          <p>Les versions Studio s'ajoutent à la main : LocalScript dans <code>StarterPlayerScripts</code>, Script serveur dans <code>ServerScriptService</code>.</p>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section class="next" aria-labelledby="nextTitle">
+    <div>
+      <h2 id="nextTitle">Et pour les prochains scripts ?</h2>
+      <p>Le site est généré à partir de <code>manifest.json</code> : on ajoute une entrée (titre, version, description, fichiers, miroirs), on lance <code>node build.js</code>, et le nouveau script apparaît ici avec son loader et ses hashes. <span class="muted">Dis-moi juste quelle idée de script on fait ensuite.</span></p>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <p class="tos">⚠️ <strong>Rappel :</strong> les scripts sont prévus pour <strong>ton propre jeu / ton serveur privé</strong>. Utiliser un exécuteur comme Xeno sur Roblox enfreint les règles de la plateforme (risque de bannissement), même sur un jeu que tu possèdes. Les imports tiers (comme Nightfall) sont relayés depuis leur source publique et restent la responsabilité de leurs auteurs.</p>
+    <p class="fine">Neon Scripts · <span id="footerDate"></span> · généré depuis <code>manifest.json</code> par <code>build.js</code></p>
+  </div>
+</footer>
+
+<dialog id="codeModal" class="code-modal" aria-labelledby="modalTitle">
+  <div class="modal-inner">
+    <header class="modal-head">
+      <div>
+        <div class="modal-kicker" id="modalKicker"></div>
+        <h3 id="modalTitle"></h3>
+      </div>
+      <button class="btn ghost icon" id="modalClose" type="button" aria-label="Fermer">✕</button>
+    </header>
+    <div class="modal-tabs" id="modalTabs"></div>
+    <pre class="code" id="modalCode" tabindex="0"><code id="modalCodeInner"></code></pre>
+    <footer class="modal-foot">
+      <span class="hash" id="modalMeta"></span>
+      <div class="actions">
+        <button class="btn primary" id="modalCopy" type="button">📋 Copier ce fichier</button>
+        <a class="btn ghost" id="modalDownload" href="#" download>Télécharger</a>
+      </div>
+    </footer>
+  </div>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

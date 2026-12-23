@@ -1,0 +1,277 @@
+{
+  "filters": ["Xeno", "Studio", "Autonome", "Serveur", "Tiers", "À venir"],
+  "scripts": [
+    {
+      "id": "neon-panel",
+      "title": "Neon Christmas Panel",
+      "version": "1.7.0",
+      "status": "ready",
+      "category": "Panneau complet",
+      "icon": "🎄",
+      "accent": "cyan",
+      "badges": ["Xeno", "Studio", "Loader loadstring"],
+      "tags": ["Xeno", "Studio"],
+      "tagline": "Le panneau principal : 7 onglets, 43 commandes, TP / suivi / fling et Silent Aim.",
+      "description": "Un seul script Luau pour ton propre jeu : interface néon translucide à 7 onglets (Accueil, Joueur, Joueurs, Monde, Noël, Console, Paramètres), commandes joueurs, fling, Silent Aim, anti-kick et suivi des comptes et clés. Le loader Xeno télécharge la dernière version et la lance avec `loadstring` ; la version Studio s'utilise en LocalScript.",
+      "features": [
+        "Interface translucide à 7 onglets : Accueil, Joueur, Joueurs, Monde, Noël, Console, Paramètres",
+        "43 commandes (tape `help` dans la Console) : tp, tpto, follow, fling, flingall, dist, silentaim, aimfov, aimrange…",
+        "Silent Aim : hooks caméra / souris sous Xeno (ta caméra ne bouge pas), repli « mode caméra » en Studio",
+        "Onglet Joueurs : lignes triées par nom avec distance et boutons TP, Suivre, Fling et Fling moi",
+        "Fling robuste (SkidFling) + utilise le RemoteEvent NeonChristmasFling s'il est installé",
+        "Effets : vitesse, saut, gravité, fly, noclip, ghost, aura, traîne, neige, musique, fullbright",
+        "Anti-kick local sous Xeno et nettoyage des exécutions précédentes",
+        "Comptes démo, clés et musique configurables dans CONFIG (en tête de script)"
+      ],
+      "details": [
+        {
+          "title": "Silent Aim (onglet Joueur ou Console)",
+          "items": [
+            "`silentaim on|off` — alias `silent`, `aimbot`, `si`",
+            "`aimfov <10-180>` — cône de visée (défaut 70°), alias `silentfov`, `aimcone`",
+            "`aimrange <30-2000>` — portée en studs (défaut 400), alias `silentrange`, `aimdist`",
+            "`aimhead on|off` — viser la tête (défaut on) ou le torse, alias `aimtete`",
+            "`aimhold on|off` — n'agir que pendant un clic gauche / droit maintenu, alias `aimseulement`, `aimclic`"
+          ]
+        },
+        {
+          "title": "Commandes joueurs & fling",
+          "items": [
+            "`tp <joueur>` · `tp <x> <y> <z>` · `tpto <joueur>`",
+            "`follow <joueur>` / `follow off` · `dist <joueur>` · `players`",
+            "`fling [joueur|all|moi] [puissance]` · `flingall [puissance]`",
+            "`resetall` remet tous les réglages par défaut (Silent Aim compris)"
+          ]
+        }
+      ],
+      "notes": [
+        "Xeno : le Silent Aim est silencieux grâce à `hookmetamethod` (Camera.CFrame, ViewportPointToRay, Mouse.Hit…). Studio : la caméra est orientée vers la cible et le statut affiche « mode caméra ».",
+        "La cible est l'autre joueur vivant le plus proche du centre de la visée, dans le cône et la portée choisis (tous rôles confondus).",
+        "Le panneau n'affiche pas les rôles : c'est le script autonome « Neon Fling + Rôles » qui s'en charge.",
+        "À utiliser uniquement sur ton propre jeu."
+      ],
+      "loaderFile": "neon-christmas-loader.luau",
+      "loaderLabel": "Loader Xeno (loadstring)",
+      "mirrors": [
+        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/0nug0f.luau" },
+        { "label": "dpaste.com", "url": "https://dpaste.com/6SHRZLCNS.txt" }
+      ],
+      "files": [
+        {
+          "file": "neon-christmas-panel-xeno.luau",
+          "label": "Panneau complet — Xeno",
+          "note": "À exécuter dans Xeno (ou via le loader)"
+        },
+        {
+          "file": "neon-christmas-panel.luau",
+          "label": "Panneau — Studio",
+          "note": "LocalScript : StarterPlayer > StarterPlayerScripts (sans hooks Xeno)"
+        }
+      ]
+    },
+    {
+      "id": "neon-fling-roles",
+      "title": "Neon Fling + Rôles",
+      "version": "1.1",
+      "status": "ready",
+      "category": "Script autonome",
+      "icon": "👋",
+      "accent": "red",
+      "badges": ["Xeno", "Studio", "Loader loadstring"],
+      "tags": ["Xeno", "Studio", "Autonome"],
+      "tagline": "Geste de la main + fling du joueur le plus proche, et ESP Meurtrier / Shérif.",
+      "description": "Script autonome avec son propre panneau déplaçable. Touche F (ou bouton FLING) : geste de la main puis fling du joueur le plus proche. Touche G (ou bouton RÔLES) : affiche au-dessus des têtes qui est le Meurtrier et qui est le Shérif. Le loader Xeno télécharge la dernière version via `loadstring`.",
+      "features": [
+        "`F` : geste de la main (0,36 s) puis fling du joueur le plus proche — priorité devant, rayon 60 studs",
+        "`G` : ESP des rôles — Highlight + étiquette au-dessus de la tête (🔪 MEURTRIER en rouge, 🔫 SHÉRIF en bleu) avec distance",
+        "Détection des rôles par attributs, valeurs, équipes, booléens et outils (mots-clés knife, gun…)",
+        "Passe par le RemoteEvent `NeonChristmasFling` s'il est installé, sinon SkidFling côté client",
+        "Panneau déplaçable et nettoyage automatique de l'exécution précédente"
+      ],
+      "details": [
+        {
+          "title": "Contrôles",
+          "items": [
+            "`F` ou bouton « 👋 FLING (F) » : geste de la main puis fling du plus proche",
+            "`G` ou bouton « 👁 RÔLES : ON/OFF (G) » : afficher / masquer l'ESP des rôles"
+          ]
+        }
+      ],
+      "notes": [
+        "Jeu custom : expose les rôles côté serveur avec `player:SetAttribute(\"Role\", \"Murderer\")` (ou `\"Sheriff\"`, `\"Innocent\"`) pour un ESP fiable.",
+        "Sans attributs, valeurs ou outils exposés, les rôles des autres joueurs ne peuvent pas être devinés.",
+        "Sans le script serveur « Neon Fling — Aide serveur », le fling sur les autres joueurs reste côté client (best effort).",
+        "À utiliser uniquement sur ton propre jeu."
+      ],
+      "loaderFile": "fling-main-loader.luau",
+      "loaderLabel": "Loader Xeno (loadstring)",
+      "mirrors": [
+        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/5phucn.luau" },
+        { "label": "dpaste.com", "url": "https://dpaste.com/A8Z4KTR8J.txt" }
+      ],
+      "files": [
+        {
+          "file": "fling-main.luau",
+          "label": "Neon Fling + Rôles — script complet",
+          "note": "Panneau déplaçable, F = fling, G = rôles (Xeno ou LocalScript Studio)"
+        }
+      ]
+    },
+    {
+      "id": "neon-fling-server",
+      "title": "Neon Fling — Aide serveur",
+      "status": "ready",
+      "category": "Script serveur",
+      "icon": "🖥️",
+      "accent": "green",
+      "badges": ["Serveur", "Optionnel", "Studio"],
+      "tags": ["Serveur", "Studio"],
+      "tagline": "Rend le fling fiable côté serveur grâce au RemoteEvent NeonChristmasFling.",
+      "description": "Script serveur optionnel à placer dans ServerScriptService (un Script). Il crée le RemoteEvent `NeonChristmasFling` utilisé automatiquement par le panneau et par Neon Fling : le serveur applique alors le fling aux autres joueurs, même si les collisions entre joueurs sont désactivées ou si le jeu a un anti-fling.",
+      "features": [
+        "Crée (ou réutilise) `ReplicatedStorage.NeonChristmasFling`",
+        "Vérifie que la cible n'est pas le lanceur et borne la puissance entre 100 et 100000",
+        "`PlatformStand` 1,6 s + AssemblyLinearVelocity, AssemblyAngularVelocity, Velocity et BodyMovers (×3)",
+        "Nettoie automatiquement les BodyMovers après 1,2 s"
+      ],
+      "details": [
+        {
+          "title": "Installation",
+          "items": [
+            "Roblox Studio → `ServerScriptService` → nouveau `Script` → colle le code → Play.",
+            "Aucun réglage : le panneau et Neon Fling détectent le RemoteEvent tout seuls."
+          ]
+        }
+      ],
+      "notes": [
+        "Optionnel : sans ce script, le panneau tente le fling côté client uniquement.",
+        "Fonctionne aussi avec le script autonome Neon Fling + Rôles.",
+        "À utiliser uniquement sur ton propre jeu."
+      ],
+      "copyFile": "neon-fling-server.luau",
+      "files": [
+        {
+          "file": "neon-fling-server.luau",
+          "label": "Script serveur — NeonChristmasFling",
+          "note": "À coller dans un Script de ServerScriptService"
+        }
+      ]
+    },
+    {
+      "id": "brainrot-spawner",
+      "title": "Steal a Gem — Brainrot Spawner",
+      "version": "1.0",
+      "status": "ready",
+      "category": "Script autonome",
+      "icon": "🧠",
+      "accent": "gold",
+      "badges": ["Xeno", "Autonome"],
+      "tags": ["Xeno", "Autonome"],
+      "tagline": "Panneau de spawn de brainrots sur la route du jeu, avec file d'attente.",
+      "description": "Colle le script dans Xeno en jeu : un bouton 🧠 apparaît en bas à gauche et ouvre un panneau pour faire apparaître les brainrots du jeu sur le tapis / la route, visibles par tous les joueurs.",
+      "features": [
+        "Lit les brainrots et mutations du jeu (`ReplicatedStorage.Datas.Animals`, `Datas.Mutations`)",
+        "Chaque SPAWN passe par le spawner du jeu — RemoteEvent détectée automatiquement (SpawnRoadBrainrot, spawnroadbrainrot, SpawnRoadAnimalRequest…)",
+        "File d'attente : ~1 apparition toutes les 3 s, ~50 maximum sur la route ; les demandes en trop attendent leur tour",
+        "Quantité réglable (1 à 25) et relance propre : l'ancien panneau est remplacé automatiquement"
+      ],
+      "notes": [
+        "Ne fonctionne que tant que le jeu expose `Datas.Animals` et la RemoteEvent de spawn (le jeu peut patcher).",
+        "À réserver à ton propre jeu : les exécuteurs violent les règles Roblox."
+      ],
+      "copyFile": "steal-a-gem-brainrot-spawner.luau",
+      "files": [
+        {
+          "file": "steal-a-gem-brainrot-spawner.luau",
+          "label": "Brainrot Spawner — script complet",
+          "note": "À exécuter dans Xeno en jeu (bouton 🧠 en bas à gauche)"
+        }
+      ]
+    },
+    {
+      "id": "nightfall-prison-life",
+      "title": "Nightfall — Prison Life",
+      "version": "04.12.2026",
+      "versionPrefix": "maj ",
+      "status": "ready",
+      "thirdParty": true,
+      "author": "Entervalov",
+      "authorUrl": "https://github.com/Entervalov/NightFall",
+      "sourceUrl": "https://scriptblox.com/script/Prison-Life-NightFall-232019",
+      "category": "Script tiers · Prison Life",
+      "icon": "🌙",
+      "accent": "violet",
+      "badges": ["Xeno", "Prison Life", "Serveur privé"],
+      "tags": ["Xeno", "Tiers"],
+      "tagline": "L'import tiers pour Prison Life : 10 onglets, ESP, Silent Aim, Target Killer et véhicules.",
+      "description": "Import tiers — ce script n'est pas de nous : il est signé `Entervalov` et récupéré depuis ScriptBlox. Nightfall est un panneau complet pour Prison Life (serveur privé compris) : Dashboard, Player, Vehicles, Combat, Weapons, Visual, Effects, Locations, Configs et Settings. Le loader Xeno télécharge la source publique via `loadstring` ; l'interface Nightfall se charge ensuite depuis GitHub.",
+      "features": [
+        "10 onglets : Dashboard, Player, Vehicles, Combat, Weapons, Visual, Effects, Locations, Configs, Settings",
+        "Combat : Silent Aim (FOV en pixels, partie visée, chance de toucher, murs/équipe), Target Killer + Anti-Aimbot Blink, Spinbot, Anti-Fling, Anti-KillTarget, Anti-Invis, Tase Bypass",
+        "Déplacements : vitesse, saut, gravité, Bhop (hauteur, boost, élan), Noclip, Invisible (FE), Underground, Auto Criminal, Anti-AFK, Quick Respawn, Return on Death",
+        "Véhicules : Car Fly, Car Telekinesis (attraper/lancer), Neon Highlight, Car Tornado ; armes : Rapid Fire, Auto Weapon, Weapon Scroll, visuel custom, téléportations à l'armurerie",
+        "Visuels : ESP (boxes, barres de vie, arme, tracers), Fullbright, No Fog, damage numbers, crosshair, hitmarker, effets de kill/mort/respawn, FOV, ciel et teinte du monde",
+        "Configs : presets, sauvegarde/chargement locaux (`writefile`/`readfile`) et bouton Unload Nightfall",
+        "Raccourci d'origine : `Q` maintenu + clic gauche pour se téléporter sur un joueur repéré par l'ESP"
+      ],
+      "details": [
+        {
+          "title": "Utilisation en serveur privé",
+          "items": [
+            "1. Dans Prison Life, ouvre ou crée un serveur privé, puis rejoins-le.",
+            "2. Colle le loader dans Xeno et exécute-le : il essaie `files.catbox.moe` puis `dpaste.com`, vérifie la source et la lance avec `loadstring`.",
+            "3. L'interface Nightfall (thème sombre/violet) s'ouvre ; la source charge elle-même la librairie UI depuis `raw.githubusercontent.com` (accès Internet requis).",
+            "4. Pour tout couper : bouton `Unload Nightfall` dans l'onglet Settings."
+          ]
+        },
+        {
+          "title": "Source & provenance",
+          "items": [
+            "Source d'origine conservée telle quelle (7 006 lignes, aucune modification de notre part).",
+            "ScriptBlox : Nightfall, crédits `Entervalov`, dernier changement le 04/12/2026, non vérifié par ScriptBlox.",
+            "Si un miroir tombe, le loader passe au suivant ; la source brute ScriptBlox reste accessible via le lien des miroirs."
+          ]
+        }
+      ],
+      "notes": [
+        "Script tiers : il n'a pas été écrit par nous. Crédit : Entervalov (Nightfall), import public ScriptBlox.",
+        "La librairie d'interface et les presets peuvent évoluer côté GitHub ; si l'UI ne s'ouvre pas, vérifie l'accès à `raw.githubusercontent.com` et réessaie.",
+        "Les configs ne se sauvegardent que si ton exécuteur autorise `readfile`/`writefile`/`isfile`.",
+        "À réserver à ton propre serveur privé / ton propre jeu : l'utilisation d'un exécuteur reste contraire aux règles Roblox."
+      ],
+      "loaderFile": "nightfall-loader.luau",
+      "loaderLabel": "Loader Xeno (loadstring)",
+      "mirrors": [
+        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/0gfdhx.luau" },
+        { "label": "dpaste.com", "url": "https://dpaste.com/9ZUMGX25F.txt" },
+        { "label": "scriptblox.com (brut)", "url": "https://scriptblox.com/raw/Prison-Life-NightFall-232019" }
+      ],
+      "files": [
+        {
+          "file": "nightfall-prison-life.luau",
+          "label": "Nightfall — source complète (tiers)",
+          "note": "Source publique d'origine, non modifiée — Xeno / serveur privé"
+        }
+      ]
+    },
+    {
+      "id": "prochain",
+      "title": "Prochain script",
+      "status": "planned",
+      "category": "À venir",
+      "icon": "✨",
+      "accent": "violet",
+      "badges": ["À venir"],
+      "tags": ["À venir"],
+      "tagline": "La place est prête : le prochain script viendra s'ajouter ici.",
+      "description": "Cette carte est réservée aux prochains scripts (panneau, outil, ESP, mini-jeu…). Avec le système de manifest, chaque nouveau script rejoint le catalogue avec son loader, ses miroirs et sa fiche en une entrée, puis `node build.js` régénère le site.",
+      "featuresTitle": "Ce que tu trouveras pour chaque script",
+      "features": [
+        "Le loader copiable en un clic (Xeno / `loadstring`)",
+        "Le code lisible avec numéros de ligne et coloration",
+        "Le téléchargement direct et l'empreinte SHA-256 de chaque fichier",
+        "Les miroirs catbox / dpaste mis à jour à chaque version"
+      ]
+    }
+  ]
+}
