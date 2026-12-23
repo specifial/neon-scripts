@@ -1,6 +1,7 @@
 --!nonstrict
 --==============================================================
 --  NEON FLING + RÔLES — Script autonome (Xeno / LocalScript Studio)
+--  v1.2 — Fling PhysicsRepRootRef (Xeno) + repli collision, résultat réel vérifié
 --  F (ou bouton 👋 FLING) : geste de la main puis fling du joueur
 --  le plus proche (serveur si NeonChristmasFling est installé).
 --  G (ou bouton 👁 RÔLES) : affiche MEURTRIER / SHÉRIF au-dessus
@@ -82,6 +83,13 @@ pcall(function()
 			hrp.Anchored = false
 			hrp:SetAttribute("NCP_FlingHold", nil)
 		end
+		if typeof(getgenv) == "function" then
+			local shp = getgenv().sethiddenproperty
+			if typeof(shp) == "function" then
+				pcall(shp, hrp, "PhysicsRepRootRef", nil)
+				pcall(shp, hrp, "PhysicsRepRootPart", nil)
+			end
+		end
 	end
 end)
 
@@ -143,155 +151,313 @@ local function pickTarget()
 	return best
 end
 
---========================= FLING CÔTÉ CLIENT (SkidFling) =========================
-local function clientFling(pl)
+--========================= FLING CÔTÉ CLIENT (PhysicsRepRootRef + collision) =========================
+-- Détection des capacités de l'exécuteur : sethiddenproperty + InstanceHandle + setsimulationradius.
+local repShp, repGet, repIH, repSetsim = nil, nil, nil, nil
+do
+	local function findFn(globalFn, names)
+		if type(globalFn) == "function" then return globalFn end
+		local envs = {}
+		pcall(function() table.insert(envs, getgenv()) end)
+		pcall(function() table.insert(envs, getrenv()) end)
+		for _, env in ipairs(envs) do
+			if env then
+				for _, name in ipairs(names) do
+					local ok, fn = pcall(function() return env[name] end)
+					if ok and type(fn) == "function" then return fn end
+				end
+			end
+		end
+		return nil
+	end
+	local gShp, gGet, gSim
+	pcall(function() gShp = sethiddenproperty or set_hidden_property or set_hidden_prop or sethiddenprop end)
+	pcall(function() gGet = gethiddenproperty or get_hidden_property or gethiddenprop end)
+	pcall(function() gSim = setsimulationradius end)
+	repShp = findFn(gShp, { "sethiddenproperty", "set_hidden_property", "set_hidden_prop", "sethiddenprop" })
+	repGet = findFn(gGet, { "gethiddenproperty", "get_hidden_property", "gethiddenprop" })
+	repSetsim = findFn(gSim, { "setsimulationradius" })
+	local okIH, ih = pcall(function() return InstanceHandle end)
+	if not (okIH and ih ~= nil) then
+		pcall(function() local e = getrenv(); ih = e and e.InstanceHandle end)
+	end
+	if ih == nil then
+		pcall(function() local e = getgenv(); ih = e and e.InstanceHandle end)
+	end
+	if ih ~= nil then
+		local ok3, usable = pcall(function() return ih.new ~= nil end)
+		if ok3 and usable then repIH = ih end
+	end
+end
+
+local function setPhysicsRep(root, targetRoot)
+	if not (repShp and repIH) or not root then return false end
+	local done = false
+	local okNew, handle = pcall(function()
+		if targetRoot ~= nil then return repIH.new(targetRoot) end
+		return repIH.new(nil)
+	end)
+	if okNew and handle ~= nil then
+		if pcall(repShp, root, "PhysicsRepRootRef", handle) then done = true end
+	elseif targetRoot == nil then
+		if pcall(repShp, root, "PhysicsRepRootRef", nil) then done = true end
+	end
+	if targetRoot ~= nil then
+		if pcall(repShp, root, "PhysicsRepRootPart", targetRoot) then done = true end
+	else
+		if pcall(repShp, root, "PhysicsRepRootPart", nil) then done = true end
+	end
+	return done
+end
+
+-- Élargit le rayon de simulation du client pour que la cible (même lointaine) soit simulée.
+local function boostSimRadius()
+	if repSetsim and pcall(repSetsim, 1e9) then return { mode = "setsim" } end
+	if repShp and player then
+		local saved = { mode = "hidden", max = 1000, radius = 1000 }
+		if repGet then
+			local okM, vM = pcall(repGet, player, "MaximumSimulationRadius")
+			if okM and type(vM) == "number" then saved.max = vM end
+			local okR, vR = pcall(repGet, player, "SimulationRadius")
+			if okR and type(vR) == "number" then saved.radius = vR end
+		end
+		local ok1 = pcall(repShp, player, "MaximumSimulationRadius", 1e9)
+		local ok2 = pcall(repShp, player, "SimulationRadius", 1e9)
+		if ok1 or ok2 then return saved end
+	end
+	return nil
+end
+
+local function restoreSimRadius(saved)
+	if not saved then return end
+	if saved.mode == "setsim" then
+		pcall(repSetsim, 1000)
+	elseif saved.mode == "hidden" and repShp and player then
+		pcall(repShp, player, "MaximumSimulationRadius", saved.max)
+		pcall(repShp, player, "SimulationRadius", saved.radius)
+	end
+end
+
+-- Fling d'une cible : renvoie (true, distance, mode) si la cible a réellement bougé,
+-- (false, raison) sinon. La cible est projetée loin de nous, vers le haut, avec rotation.
+local function clientFling(pl, power)
+	power = math.clamp(tonumber(power) or POWER, 100, 100000)
 	local myHrp = getHRP()
 	local tchar = pl and pl.Character
 	local thrp = tchar and (tchar:FindFirstChild("HumanoidRootPart") or tchar:FindFirstChild("Head"))
-	if not (myHrp and thrp) then return false end
+	if not (myHrp and tchar and thrp) then return false, "personnage introuvable" end
 	local myChar = myHrp.Parent
 	local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-	local oldPos = myHrp.CFrame
-	local wasAnchored = myHrp.Anchored
-	local tHead = tchar:FindFirstChild("Head")
-	local partName = "HumanoidRootPart"
-	if tHead and (thrp.Position - tHead.Position).Magnitude > 5 then partName = "Head" end
-	local oldBv = myHrp:FindFirstChild("NCP_FlingVel")
-	if oldBv then pcall(function() oldBv:Destroy() end) end
-	local bv = Instance.new("BodyVelocity")
-	bv.Name = "NCP_FlingVel"
-	bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-	bv.Velocity = Vector3.new(9e8, 9e8, 9e8)
-	bv.Parent = myHrp
-	Debris:AddItem(bv, 8)
-	if myHum then pcall(function() myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, false) end) end
+	local thum = tchar:FindFirstChildOfClass("Humanoid")
+	if thum and thum.Health <= 0 then return false, "cible déjà morte" end
+	if thrp.Anchored then return false, "cible ancrée (anti-fling)" end
 	local function targetPart()
-		return tchar:FindFirstChild(partName) or tchar:FindFirstChild("HumanoidRootPart") or tchar:FindFirstChild("Head")
+		if not tchar or not tchar.Parent then return nil end
+		return tchar:FindFirstChild("HumanoidRootPart") or tchar:FindFirstChild("Head")
 	end
-	local function hop(ox, oy, oz, pitch, mode)
-		local part = targetPart()
-		local m = getHRP()
-		if not (part and m) or m ~= myHrp then return false end
-		local off = Vector3.new(ox, oy, oz)
-		local md = (myHum and myHum.MoveDirection) or Vector3.zero
-		local tv = part.Velocity.Magnitude
-		if mode == 1 then
-			off += md * (tv / 1.25)
-		elseif mode == 2 then
-			off += md * (tv / 98.25)
-		elseif mode == 3 then
-			off += md
-		elseif mode == 4 then
-			off += Vector3.new(0, 0, tv / 1.25)
-		elseif mode == 5 then
-			off += Vector3.new(0, 0, -tv / 1.25)
-		end
-		local cf = CFrame.new(part.Position) * CFrame.new(off.X, off.Y, off.Z) * CFrame.Angles(math.rad(pitch), 0, 0)
-		local ok = pcall(function() m.CFrame = cf end)
-		if not ok then return false end
-		pcall(function() myChar:SetPrimaryPartCFrame(cf) end)
-		pcall(function()
-			m.Velocity = Vector3.new(9e7, 9e7 * 10, 9e7)
-			m.AssemblyLinearVelocity = Vector3.new(9e7, 9e7 * 10, 9e7)
-			m.RotVelocity = Vector3.new(9e8, 9e8, 9e8)
-			m.AssemblyAngularVelocity = Vector3.new(9e8, 9e8, 9e8)
-		end)
-		task.wait()
-		return true
+
+	local startPos = thrp.Position
+	local oldCF = myHrp.CFrame
+	local wasAnchored = myHrp.Anchored
+	local fallen = Workspace.FallenPartsDestroyHeight
+	local simSaved = boostSimRadius()
+	local savedRef, savedPart = nil, nil
+	if repGet then
+		local ok1, v1 = pcall(repGet, myHrp, "PhysicsRepRootRef")
+		if ok1 then savedRef = v1 end
+		local ok2, v2 = pcall(repGet, myHrp, "PhysicsRepRootPart")
+		if ok2 then savedPart = v2 end
 	end
-	local ws = (myHum and myHum.WalkSpeed) or 16
-	local hops = {
-		{ 0, 1.5, 0, nil, 2 }, { 0, -1.5, 0, nil, 2 }, { 70.25, 0, -70.25, nil, 1 },
-		{ 0, 1.5, 0, nil, 3 }, { 0, -1.5, 0, nil, 3 }, { 70.25, 0, -70.25, nil, 1 },
-		{ 110.25, -1.5, 110.25, nil, 1 }, { 110.25, -1.5, 110.25, nil, 1 },
-		{ 0, 1.5, 0, nil, 3 }, { 0, -1.5, 0, nil, 3 },
-		{ 0, 1.5, ws, 90, 0 }, { -110.25, -1.5, 110.25, nil, 1 },
-		{ 0, -1.5, -ws, 0, 0 }, { 0, 1.5, ws, 90, 0 },
-		{ 0, 1.5, 0, 90, 4 }, { 0, -1.5, 0, 0, 5 }, { 0, 1.5, 0, 90, 4 },
-		{ 0, -1.5, 0, 90, 0 }, { 0, -1.5, 0, 0, 0 }, { 0, -1.5, 0, -90, 0 },
-		{ 0, -1.5, 0, 0, 0 }, { 0, 1.5, 0, nil, 1 }, { 0, -1.5, 0, nil, 1 },
-		{ 20.25, 1.5, -20.25, nil, 1 }, { -20.25, -1.5, 20.25, nil, 1 },
-		{ 0, -1.5, 0, nil, 1 }, { 16.25, 1.5, -15.25, nil, 1 }, { -32.25, -1.5, 32.25, nil, 1 },
-	}
-	local t0 = tick()
-	local angle = 0.3
-	local rounds = 0
+
+	-- Direction : on projette la cible loin de nous (à l'horizontale) + vers le haut.
+	local dx, dz = thrp.Position.X - myHrp.Position.X, thrp.Position.Z - myHrp.Position.Z
+	local dirH
+	if math.abs(dx) + math.abs(dz) > 0.5 then
+		dirH = Vector3.new(dx, 0, dz).Unit
+	else
+		local a = math.random() * math.pi * 2
+		dirH = Vector3.new(math.cos(a), 0, math.sin(a))
+	end
+	local speed = math.clamp(power * 6, 6000, 120000)
+	local launch = dirH * speed + Vector3.new(0, speed * 0.8, 0)
+	local spin = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * (speed * 2.4)
+
+	-- Préparation du personnage local (sans jamais l'ancrer).
+	local savedCollide = {}
 	pcall(function()
-		repeat
-			rounds += 1
-			angle += 100
-			local ok = true
-			for _, h in ipairs(hops) do
-				if not hop(h[1], h[2], h[3], h[4] or angle, h[5]) then
-					ok = false
-					break
-				end
+		myHrp.Anchored = false
+		for _, part in ipairs(myChar:GetDescendants()) do
+			if part:IsA("BasePart") then
+				savedCollide[part] = part.CanCollide
+				part.CanCollide = false
 			end
-			if not ok then break end
-			if myHum and myHum.Health <= 0 then break end
-			local cur = targetPart()
-			if not cur then break end
-			if rounds >= 1 and cur.Velocity.Magnitude > 5000 then break end
-			if tick() - t0 > 1.1 then break end
-		until false
+		end
 	end)
-	pcall(function() bv:Destroy() end)
-	if myHum then pcall(function() myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, true) end) end
-	-- Retour à la position d'origine, ancré un court instant pour ne pas être projeté aussi.
-	local function restore()
-		local m = getHRP()
-		if not m or m ~= myHrp then return end
-		pcall(function()
-			m.Anchored = true
-			m:SetAttribute("NCP_FlingHold", true)
-		end)
-		local t1 = tick()
-		repeat
-			m = getHRP()
-			if not m or m ~= myHrp then break end
+	if myHum then pcall(function() myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, false) end) end
+	pcall(function() Workspace.FallenPartsDestroyHeight = 0/0 end)
+
+	local moved = 0
+	local mode = "collision"
+
+	-- ÉTAPE 1 — PhysicsRepRootRef (Xeno) : notre racine physique est liée à celle de la cible,
+	-- puis chaque frame on recolle notre position sur la cible et on injecte vitesse + rotation énormes.
+	if repShp and repIH and setPhysicsRep(myHrp, thrp) then
+		mode = "PhysicsRepRootRef"
+		if myHum then
 			pcall(function()
-				m.CFrame = oldPos * CFrame.new(0, 0.5, 0)
-				m.AssemblyLinearVelocity = Vector3.zero
-				m.AssemblyAngularVelocity = Vector3.zero
-				m.Velocity = Vector3.zero
-				m.RotVelocity = Vector3.zero
-			end)
-			if myChar then
-				pcall(function()
-					for _, p in ipairs(myChar:GetChildren()) do
-						if p:IsA("BasePart") then
-							p.AssemblyLinearVelocity = Vector3.zero
-							p.AssemblyAngularVelocity = Vector3.zero
-							p.Velocity = Vector3.zero
-							p.RotVelocity = Vector3.zero
-						end
-					end
-				end)
-			end
-			if myHum and myHum.Parent then
-				pcall(function()
-					myHum.PlatformStand = false
-					myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
-				end)
-			end
-			task.wait()
-		until tick() - t1 > 0.22
-		m = getHRP()
-		if m and m == myHrp then
-			pcall(function()
-				m.Anchored = wasAnchored
-				m:SetAttribute("NCP_FlingHold", nil)
+				myHum:SetStateEnabled(Enum.HumanoidStateType.Running, false)
+				myHum:ChangeState(Enum.HumanoidStateType.Ragdoll)
 			end)
 		end
-	end
-	pcall(restore)
-	if myHrp and myHrp.Parent then
+		local t0 = os.clock()
 		pcall(function()
-			if myHrp.Anchored ~= wasAnchored then myHrp.Anchored = wasAnchored end
-			myHrp:SetAttribute("NCP_FlingHold", nil)
+			while os.clock() - t0 < 0.55 do
+				local curMy = getHRP()
+				local curT = targetPart()
+				if not (curMy and curMy == myHrp and curT) then break end
+				if thum and (thum.Health <= 0 or thum.Parent ~= tchar) then break end
+				setPhysicsRep(curMy, curT)
+				curMy.CFrame = curT.CFrame
+				curMy.AssemblyLinearVelocity = launch
+				curMy.AssemblyAngularVelocity = spin
+				curMy.Velocity = launch
+				curMy.RotVelocity = spin
+				curT.AssemblyLinearVelocity = Vector3.zero
+				curT.AssemblyAngularVelocity = Vector3.zero
+				local d = (curT.Position - startPos).Magnitude
+				if d > moved then moved = d end
+				if moved > 200 then break end
+				RunService.Heartbeat:Wait()
+			end
+		end)
+		pcall(function() setPhysicsRep(myHrp, nil) end)
+		if myHum then
+			pcall(function()
+				myHum:SetStateEnabled(Enum.HumanoidStateType.Running, true)
+				if myHum.Health > 0 then myHum:ChangeState(Enum.HumanoidStateType.Running) end
+			end)
+		end
+		pcall(function()
+			myHrp.AssemblyLinearVelocity = Vector3.zero
+			myHrp.AssemblyAngularVelocity = Vector3.zero
+			myHrp.Velocity = Vector3.zero
+			myHrp.RotVelocity = Vector3.zero
+			myHrp.CFrame = oldCF
 		end)
 	end
-	return true
+
+	-- ÉTAPE 2 — Repli collision (SkidFling / Fling Deluxe) si la cible n'a pas bougé.
+	local aliveTarget = tchar.Parent ~= nil and (not thum or (thum.Parent == tchar and thum.Health > 0))
+	if moved < 12 and aliveTarget and myHrp.Parent then
+		pcall(function()
+			local oldBv = myHrp:FindFirstChild("NCP_FlingVel")
+			if oldBv then oldBv:Destroy() end
+		end)
+		local bv = nil
+		local okBv, newBv = pcall(function()
+			local b = Instance.new("BodyVelocity")
+			b.Name = "NCP_FlingVel"
+			b.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+			b.Velocity = Vector3.new(9e8, 9e8, 9e8)
+			b.Parent = myHrp
+			return b
+		end)
+		if okBv then
+			bv = newBv
+			Debris:AddItem(bv, 8)
+		end
+		local big = 9e8
+		local colVel = dirH * big + Vector3.new(0, big * 0.9, 0)
+		local colSpin = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * (big * 2.4)
+		local offsets = {
+			Vector3.new(0, 1.5, 0), Vector3.new(0, -1.5, 0),
+			Vector3.new(2.25, 1.5, -2.25), Vector3.new(-2.25, -1.5, 2.25),
+		}
+		local t0 = os.clock()
+		local i = 0
+		pcall(function()
+			while os.clock() - t0 < 0.7 do
+				local curMy = getHRP()
+				local curT = targetPart()
+				if not (curMy and curMy == myHrp and curT) then break end
+				if thum and (thum.Health <= 0 or thum.Parent ~= tchar) then break end
+				i += 1
+				local off = offsets[(i % 4) + 1]
+				curMy.CFrame = curT.CFrame * CFrame.new(off.X, off.Y, off.Z) * CFrame.Angles(math.rad(100 * i), 0, 0)
+				curMy.AssemblyLinearVelocity = colVel
+				curMy.AssemblyAngularVelocity = colSpin
+				curMy.Velocity = colVel
+				curMy.RotVelocity = colSpin
+				if bv then pcall(function() bv.Velocity = colVel end) end
+				local d = (curT.Position - startPos).Magnitude
+				if d > moved then moved = d end
+				if moved > 60 then break end
+				RunService.Heartbeat:Wait()
+			end
+		end)
+		pcall(function() if bv then bv:Destroy() end end)
+		bv = nil
+		mode = (mode == "PhysicsRepRootRef") and "PhysicsRepRootRef + collision" or "collision"
+	end
+
+	-- Nettoyage : on détache la racine physique AVANT de remettre notre personnage à sa place.
+	pcall(function()
+		if savedRef ~= nil then
+			repShp(myHrp, "PhysicsRepRootRef", savedRef)
+			if savedPart ~= nil then repShp(myHrp, "PhysicsRepRootPart", savedPart) end
+		else
+			setPhysicsRep(myHrp, nil)
+		end
+	end)
+	pcall(function()
+		local stopAt = os.clock() + 0.14
+		repeat
+			local curMy = getHRP()
+			if not curMy or curMy ~= myHrp then break end
+			curMy.CFrame = oldCF
+			curMy.AssemblyLinearVelocity = Vector3.zero
+			curMy.AssemblyAngularVelocity = Vector3.zero
+			curMy.Velocity = Vector3.zero
+			curMy.RotVelocity = Vector3.zero
+			RunService.Heartbeat:Wait()
+		until os.clock() >= stopAt
+	end)
+	pcall(function()
+		for part, canCollide in pairs(savedCollide) do
+			if part and part.Parent then part.CanCollide = canCollide end
+		end
+	end)
+	if myHum then
+		pcall(function()
+			myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+			myHum:SetStateEnabled(Enum.HumanoidStateType.Running, true)
+			myHum.PlatformStand = false
+			if myHum.Health > 0 then myHum:ChangeState(Enum.HumanoidStateType.GettingUp) end
+		end)
+	end
+	pcall(function() Workspace.FallenPartsDestroyHeight = fallen end)
+	restoreSimRadius(simSaved)
+	pcall(function()
+		if myHrp and myHrp.Parent then myHrp.Anchored = wasAnchored end
+	end)
+
+	-- Vérification réelle : on laisse la réplication arriver puis on mesure le déplacement.
+	task.wait(0.22)
+	local endPart = targetPart()
+	local endDist = moved
+	if endPart then
+		local d = (endPart.Position - startPos).Magnitude
+		if d > endDist then endDist = d end
+	end
+	local goneOrDead = endPart == nil
+	if thum and (thum.Parent ~= tchar or thum.Health <= 0) then goneOrDead = true end
+	if goneOrDead then
+		return true, -1, mode .. " · cible éliminée"
+	end
+	if endDist >= 25 then
+		return true, endDist, mode
+	end
+	return false, ("aucun effet (%d studs)"):format(math.floor(endDist + 0.5))
 end
 
 --========================= RÔLES (MURDERER / SHERIFF) =========================
@@ -697,12 +863,16 @@ local function doFling()
 		end
 	end
 	setStatus("Fling → " .. target.Name, 1.5)
-	local ok, res = pcall(function() return clientFling(target) end)
-	if not ok then
-		warn("[NeonFling] " .. tostring(res))
+	local pok, ok, res, mode = pcall(clientFling, target, POWER)
+	if not pok then
+		warn("[NeonFling] " .. tostring(ok))
 		setStatus("Erreur pendant le fling", 1.5)
-	elseif not res then
-		setStatus("Cible introuvable ou personnage absent", 1.5)
+	elseif not ok then
+		setStatus("Fling sans effet : " .. tostring(res), 2)
+	elseif type(res) == "number" and res >= 0 then
+		setStatus(("%s projeté à %d studs ! (%s)"):format(target.Name, math.floor(res + 0.5), tostring(mode)), 2)
+	else
+		setStatus(("%s projeté hors de la map ! (%s)"):format(target.Name, tostring(mode)), 2)
 	end
 	flingBusy = false
 end

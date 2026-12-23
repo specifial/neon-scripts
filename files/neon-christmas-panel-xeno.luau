@@ -90,7 +90,7 @@ do
 end
 
 local CONFIG = {
-	Version = "1.7.0",
+	Version = "1.8.0",
 	DemoAccounts = { { username = "admin", password = "Noel2026", role = "Admin" } },
 	Keys = {
 		{ key = "NOEL-2026-NEON", tier = "Neon", maxUses = math.huge },
@@ -1725,388 +1725,592 @@ local function boolCmd(name, aliases, stateKey, fn, desc, cat)
 	end }
 end
 
--- Outils joueurs : recherche, téléportation, suivi et fling (côté client)
-local followTarget, followToken = nil, 0
-local flingBusy = false
+-- Outils joueurs : recherche, téléportation, suivi et fling (côté client / Xeno)
+local followTarget = nil
+local flingOne, parseFlingPower, findPlayer, playerHRP, teleportNearPlayer
+do
+	local followToken = 0
+	local flingBusy = false
 
-local function playerHRP(pl)
-	if not pl then return nil end
-	if pl == player then return getHRP() end
-	local ch = pl.Character
-	return ch and ch:FindFirstChild("HumanoidRootPart") or nil
-end
-
-local function findPlayer(query)
-	query = string.lower((string.gsub(tostring(query or ""), "^@", "")))
-	if query == "" then return nil, "Précise un nom de joueur. Tape players pour voir la liste." end
-	local exact, starts, partial = {}, {}, {}
-	for _, pl in ipairs(Players:GetPlayers()) do
-		local un = string.lower(pl.Name)
-		local dn = string.lower(pl.DisplayName or "")
-		if un == query or dn == query then
-			table.insert(exact, pl)
-		elseif string.sub(un, 1, #query) == query or string.sub(dn, 1, #query) == query then
-			table.insert(starts, pl)
-		elseif string.find(un, query, 1, true) or string.find(dn, query, 1, true) then
-			table.insert(partial, pl)
-		end
+	function playerHRP(pl)
+		if not pl then return nil end
+		if pl == player then return getHRP() end
+		local ch = pl.Character
+		return ch and ch:FindFirstChild("HumanoidRootPart") or nil
 	end
-	for _, bucket in ipairs({ exact, starts, partial }) do
-		if #bucket == 1 then return bucket[1] end
-		if #bucket > 1 then
-			local names = {}
-			for _, pl in ipairs(bucket) do table.insert(names, pl.Name) end
-			return nil, ("Plusieurs joueurs correspondent : %s. Sois plus précis."):format(table.concat(names, ", "))
-		end
-	end
-	return nil, ("Joueur introuvable : %s. Tape players pour voir la liste."):format(tostring(query))
-end
 
-local function teleportNearPlayer(pl)
-	local hrp = getHRP()
-	if not hrp then return false, "Ton personnage n'est pas chargé." end
-	local thrp = playerHRP(pl)
-	if not thrp then return false, ("Le personnage de %s n'est pas chargé."):format(pl.Name) end
-	local dest = thrp.CFrame * CFrame.new(0, 0, 4)
-	local okSet = pcall(function() hrp.CFrame = CFrame.new(dest.Position) * hrp.CFrame.Rotation end)
-	if not okSet then return false, "Téléportation impossible (personnage indisponible)." end
-	return true, ("Téléporté juste derrière %s (4 studs)."):format(pl.Name)
-end
-
-stopFollow = function()
-	followToken += 1
-	local was = followTarget ~= nil
-	followTarget = nil
-	if was then return true, "Suivi arrêté." end
-	return true, "Aucun suivi en cours."
-end
-
-local function startFollow(pl)
-	followToken += 1
-	local token = followToken
-	followTarget = pl
-	task.spawn(function()
-		while followToken == token do
-			if not pl or not pl.Parent then
-				if followToken == token then
-					followToken += 1; followTarget = nil
-					pushLog("Suivi arrêté : le joueur a quitté la partie.", "info")
-				end
-				break
+	function findPlayer(query)
+		query = string.lower((string.gsub(tostring(query or ""), "^@", "")))
+		if query == "" then return nil, "Précise un nom de joueur. Tape players pour voir la liste." end
+		local exact, starts, partial = {}, {}, {}
+		for _, pl in ipairs(Players:GetPlayers()) do
+			local un = string.lower(pl.Name)
+			local dn = string.lower(pl.DisplayName or "")
+			if un == query or dn == query then
+				table.insert(exact, pl)
+			elseif string.sub(un, 1, #query) == query or string.sub(dn, 1, #query) == query then
+				table.insert(starts, pl)
+			elseif string.find(un, query, 1, true) or string.find(dn, query, 1, true) then
+				table.insert(partial, pl)
 			end
-			local thrp, mhrp = playerHRP(pl), getHRP()
-			if thrp and mhrp then
-				pcall(function()
-					local dest = thrp.CFrame * CFrame.new(0, 0, 4)
-					mhrp.CFrame = CFrame.new(dest.Position) * mhrp.CFrame.Rotation
-				end)
+		end
+		for _, bucket in ipairs({ exact, starts, partial }) do
+			if #bucket == 1 then return bucket[1] end
+			if #bucket > 1 then
+				local names = {}
+				for _, pl in ipairs(bucket) do table.insert(names, pl.Name) end
+				return nil, ("Plusieurs joueurs correspondent : %s. Sois plus précis."):format(table.concat(names, ", "))
 			end
-			task.wait(0.22)
 		end
-	end)
-	return true, ("Suivi de %s activé : tu restes 4 studs derrière lui (follow off pour arrêter)."):format(pl.Name)
-end
-
-local function flingHrp(hrp, power)
-	local sign = (math.random(0, 1) == 1) and 1 or -1
-	local vel = Vector3.new(power * 0.35 * sign, power, power * 0.25 * sign)
-	local rot = Vector3.new(math.random(-power, power) * 2, math.random(-power, power) * 2, math.random(-power, power) * 2)
-	local ok = pcall(function()
-		hrp.AssemblyLinearVelocity = vel
-		hrp.AssemblyAngularVelocity = rot
-		hrp.Velocity = vel
-		hrp.RotVelocity = rot
-	end)
-	return ok
-end
-
--- Fling par collision (méthode "SkidFling") : on téléporte notre personnage autour de la cible
--- avec des vitesses et rotations énormes ; le serveur subit les chocs et projette la cible.
--- Côté client uniquement : ne marche pas si le jeu a un anti-fling, désactive les collisions
--- entre joueurs ou si la cible est ancrée. Le script serveur optionnel (neon-fling-server.luau)
--- est plus fiable quand tu possèdes le jeu.
-local function spinFling(pl, power, duration)
-	local myHrp = getHRP()
-	local tchar = pl and pl.Character
-	local thrp = tchar and (tchar:FindFirstChild("HumanoidRootPart") or tchar:FindFirstChild("Head"))
-	if not (myHrp and thrp) then return false end
-	local myChar = myHrp.Parent
-	local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-	local oldPos = myHrp.CFrame
-	local wasAnchored = myHrp.Anchored
-	local tHead = tchar:FindFirstChild("Head")
-	local partName = "HumanoidRootPart"
-	if tHead and (thrp.Position - tHead.Position).Magnitude > 5 then partName = "Head" end
-	local oldBv = myHrp:FindFirstChild("NCP_FlingVel")
-	if oldBv then pcall(function() oldBv:Destroy() end) end
-	local bv = Instance.new("BodyVelocity")
-	bv.Name = "NCP_FlingVel"
-	bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-	bv.Velocity = Vector3.new(9e8, 9e8, 9e8)
-	bv.Parent = myHrp
-	Debris:AddItem(bv, 8)
-	if myHum then pcall(function() myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, false) end) end
-	local function targetPart()
-		return tchar:FindFirstChild(partName) or tchar:FindFirstChild("HumanoidRootPart") or tchar:FindFirstChild("Head")
+		return nil, ("Joueur introuvable : %s. Tape players pour voir la liste."):format(tostring(query))
 	end
-	-- mode : 0 = aucun décalage, 1 = MoveDirection * vitesse cible / 1.25,
-	-- 2 = MoveDirection * vitesse cible / 98.25, 3 = MoveDirection, 4/5 = Z ± vitesse cible / 1.25
-	local function hop(ox, oy, oz, pitch, mode)
-		local part = targetPart()
-		local m = getHRP()
-		if not (part and m) or m ~= myHrp then return false end
-		local off = Vector3.new(ox, oy, oz)
-		local md = (myHum and myHum.MoveDirection) or Vector3.zero
-		local tv = part.Velocity.Magnitude
-		if mode == 1 then
-			off += md * (tv / 1.25)
-		elseif mode == 2 then
-			off += md * (tv / 98.25)
-		elseif mode == 3 then
-			off += md
-		elseif mode == 4 then
-			off += Vector3.new(0, 0, tv / 1.25)
-		elseif mode == 5 then
-			off += Vector3.new(0, 0, -tv / 1.25)
-		end
-		local cf = CFrame.new(part.Position) * CFrame.new(off.X, off.Y, off.Z) * CFrame.Angles(math.rad(pitch), 0, 0)
-		local ok = pcall(function() m.CFrame = cf end)
-		if not ok then return false end
-		pcall(function() myChar:SetPrimaryPartCFrame(cf) end)
-		pcall(function()
-			m.Velocity = Vector3.new(9e7, 9e7 * 10, 9e7)
-			m.AssemblyLinearVelocity = Vector3.new(9e7, 9e7 * 10, 9e7)
-			m.RotVelocity = Vector3.new(9e8, 9e8, 9e8)
-			m.AssemblyAngularVelocity = Vector3.new(9e8, 9e8, 9e8)
-		end)
-		task.wait()
-		return true
+
+	function teleportNearPlayer(pl)
+		local hrp = getHRP()
+		if not hrp then return false, "Ton personnage n'est pas chargé." end
+		local thrp = playerHRP(pl)
+		if not thrp then return false, ("Le personnage de %s n'est pas chargé."):format(pl.Name) end
+		local dest = thrp.CFrame * CFrame.new(0, 0, 4)
+		local okSet = pcall(function() hrp.CFrame = CFrame.new(dest.Position) * hrp.CFrame.Rotation end)
+		if not okSet then return false, "Téléportation impossible (personnage indisponible)." end
+		return true, ("Téléporté juste derrière %s (4 studs)."):format(pl.Name)
 	end
-	local t0 = tick()
-	local limit = duration or 1.1
-	local angle = 0.3
-	local rounds = 0
-	local ws = (myHum and myHum.WalkSpeed) or 16
-	local hops = {
-		{ 0, 1.5, 0, nil, 2 }, { 0, -1.5, 0, nil, 2 }, { 70.25, 0, -70.25, nil, 1 },
-		{ 0, 1.5, 0, nil, 3 }, { 0, -1.5, 0, nil, 3 }, { 70.25, 0, -70.25, nil, 1 },
-		{ 110.25, -1.5, 110.25, nil, 1 }, { 110.25, -1.5, 110.25, nil, 1 },
-		{ 0, 1.5, 0, nil, 3 }, { 0, -1.5, 0, nil, 3 },
-		{ 0, 1.5, ws, 90, 0 }, { -110.25, -1.5, 110.25, nil, 1 },
-		{ 0, -1.5, -ws, 0, 0 }, { 0, 1.5, ws, 90, 0 },
-		{ 0, 1.5, 0, 90, 4 }, { 0, -1.5, 0, 0, 5 }, { 0, 1.5, 0, 90, 4 },
-		{ 0, -1.5, 0, 90, 0 }, { 0, -1.5, 0, 0, 0 }, { 0, -1.5, 0, -90, 0 },
-		{ 0, -1.5, 0, 0, 0 }, { 0, 1.5, 0, nil, 1 }, { 0, -1.5, 0, nil, 1 },
-		{ 20.25, 1.5, -20.25, nil, 1 }, { -20.25, -1.5, 20.25, nil, 1 },
-		{ 0, -1.5, 0, nil, 1 }, { 16.25, 1.5, -15.25, nil, 1 }, { -32.25, -1.5, 32.25, nil, 1 },
-	}
-	pcall(function()
-		repeat
-			rounds += 1
-			angle += 100
-			local ok = true
-			for _, h in ipairs(hops) do
-				if not hop(h[1], h[2], h[3], h[4] or angle, h[5]) then
-					ok = false
+
+	stopFollow = function()
+		followToken += 1
+		local was = followTarget ~= nil
+		followTarget = nil
+		if was then return true, "Suivi arrêté." end
+		return true, "Aucun suivi en cours."
+	end
+
+	local function startFollow(pl)
+		followToken += 1
+		local token = followToken
+		followTarget = pl
+		task.spawn(function()
+			while followToken == token do
+				if not pl or not pl.Parent then
+					if followToken == token then
+						followToken += 1; followTarget = nil
+						pushLog("Suivi arrêté : le joueur a quitté la partie.", "info")
+					end
 					break
 				end
+				local thrp, mhrp = playerHRP(pl), getHRP()
+				if thrp and mhrp then
+					pcall(function()
+						local dest = thrp.CFrame * CFrame.new(0, 0, 4)
+						mhrp.CFrame = CFrame.new(dest.Position) * mhrp.CFrame.Rotation
+					end)
+				end
+				task.wait(0.22)
 			end
-			if not ok then break end
-			if myHum and myHum.Health <= 0 then break end
-			local cur = targetPart()
-			if not cur then break end
-			if rounds >= 1 and cur.Velocity.Magnitude > 5000 then break end
-			if tick() - t0 > limit then break end
-		until false
-	end)
-	-- Nettoyage + retour à la position d'origine. On se fige un court instant (ancre)
-	-- pour ne pas être projeté avec la cible par les forces résiduelles.
-	pcall(function() bv:Destroy() end)
-	if myHum then pcall(function() myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, true) end) end
-	local function restore()
-		local m = getHRP()
-		if not m or m ~= myHrp then return end
-		pcall(function()
-			m.Anchored = true
-			m:SetAttribute("NCP_FlingHold", true)
 		end)
-		local t1 = tick()
-		repeat
-			m = getHRP()
-			if not m or m ~= myHrp then break end
-			pcall(function()
-				m.CFrame = oldPos * CFrame.new(0, 0.5, 0)
-				m.AssemblyLinearVelocity = Vector3.zero
-				m.AssemblyAngularVelocity = Vector3.zero
-				m.Velocity = Vector3.zero
-				m.RotVelocity = Vector3.zero
-			end)
-			if myChar then
-				pcall(function()
-					for _, p in ipairs(myChar:GetChildren()) do
-						if p:IsA("BasePart") then
-							p.AssemblyLinearVelocity = Vector3.zero
-							p.AssemblyAngularVelocity = Vector3.zero
-							p.Velocity = Vector3.zero
-							p.RotVelocity = Vector3.zero
-						end
+		return true, ("Suivi de %s activé : tu restes 4 studs derrière lui (follow off pour arrêter)."):format(pl.Name)
+	end
+
+	--==========================================================
+	--  FLING 2026 : PhysicsRepRootRef (Xeno) + repli collision
+	--==========================================================
+	-- Détection des capacités de l'exécuteur pour lier la racine physique
+	-- ("PhysicsRepRootRef" / "PhysicsRepRootPart") via sethiddenproperty + InstanceHandle.
+	-- Sans ces fonctions (Studio / LocalScript), le fling reste côté collision.
+	local repShp, repGet, repIH, repSetsim = nil, nil, nil, nil
+	do
+		local function findFn(globalFn, names)
+			if type(globalFn) == "function" then return globalFn end
+			local envs = {}
+			pcall(function() table.insert(envs, getgenv()) end)
+			pcall(function() table.insert(envs, getrenv()) end)
+			for _, env in ipairs(envs) do
+				if env then
+					for _, name in ipairs(names) do
+						local ok, fn = pcall(function() return env[name] end)
+						if ok and type(fn) == "function" then return fn end
 					end
-				end)
+				end
 			end
-			if myHum and myHum.Parent then
-				pcall(function()
-					myHum.PlatformStand = false
-					myHum:ChangeState(Enum.HumanoidStateType.GettingUp)
-				end)
-			end
-			task.wait()
-		until tick() - t1 > 0.22
-		m = getHRP()
-		if m and m == myHrp then
-			pcall(function()
-				m.Anchored = wasAnchored
-				m:SetAttribute("NCP_FlingHold", nil)
-			end)
+			return nil
+		end
+		local gShp, gGet, gSim
+		pcall(function() gShp = sethiddenproperty or set_hidden_property or set_hidden_prop or sethiddenprop end)
+		pcall(function() gGet = gethiddenproperty or get_hidden_property or gethiddenprop end)
+		pcall(function() gSim = setsimulationradius end)
+		repShp = findFn(gShp, { "sethiddenproperty", "set_hidden_property", "set_hidden_prop", "sethiddenprop" })
+		repGet = findFn(gGet, { "gethiddenproperty", "get_hidden_property", "gethiddenprop" })
+		repSetsim = findFn(gSim, { "setsimulationradius" })
+		local okIH, ih = pcall(function() return InstanceHandle end)
+		if not (okIH and ih ~= nil) then
+			pcall(function() local e = getrenv(); ih = e and e.InstanceHandle end)
+		end
+		if ih == nil then
+			pcall(function() local e = getgenv(); ih = e and e.InstanceHandle end)
+		end
+		if ih ~= nil then
+			local ok3, usable = pcall(function() return ih.new ~= nil end)
+			if ok3 and usable then repIH = ih end
 		end
 	end
-	pcall(restore)
-	if myHrp and myHrp.Parent then
-		pcall(function()
-			if myHrp.Anchored ~= wasAnchored then myHrp.Anchored = wasAnchored end
-			myHrp:SetAttribute("NCP_FlingHold", nil)
+	local FLING_MODE = (repShp and repIH) and "PhysicsRepRootRef + collision" or "collision (SkidFling)"
+
+	local function setPhysicsRep(root, targetRoot)
+		if not (repShp and repIH) or not root then return false end
+		local done = false
+		local okNew, handle = pcall(function()
+			if targetRoot ~= nil then return repIH.new(targetRoot) end
+			return repIH.new(nil)
 		end)
-	end
-	return true
-end
-
--- RemoteEvent créé par le script serveur optionnel (neon-fling-server.luau).
-local function getFlingRemote()
-	local ok, rs = pcall(function() return game:GetService("ReplicatedStorage") end)
-	if not ok or not rs then return nil end
-	local remote = rs:FindFirstChild("NeonChristmasFling")
-	if remote and remote:IsA("RemoteEvent") then return remote end
-	return nil
-end
-
-local function flingOne(pl, power)
-	if flingBusy then return false, "Un fling est déjà en cours, attends qu'il se termine." end
-	local hrp = playerHRP(pl)
-	if not hrp then return false, ("Le personnage de %s n'est pas chargé."):format(pl.Name) end
-	if pl == player then
-		local hum = hrp.Parent and hrp.Parent:FindFirstChildOfClass("Humanoid")
-		if hum then
-			pcall(function() hum.PlatformStand = true end)
-			task.delay(0.3, function() pcall(function() if hum and hum.Parent then hum.PlatformStand = false end end) end)
+		if okNew and handle ~= nil then
+			if pcall(repShp, root, "PhysicsRepRootRef", handle) then done = true end
+		elseif targetRoot == nil then
+			if pcall(repShp, root, "PhysicsRepRootRef", nil) then done = true end
 		end
-		if not flingHrp(hrp, power) then return false, "Impossible de te projeter." end
-		return true, ("Tu as été projeté (puissance %d) !"):format(power)
-	end
-	-- Cible = autre joueur : serveur si le script serveur est installé, sinon collision côté client.
-	local remote = getFlingRemote()
-	if remote and pcall(function() remote:FireServer(pl.Name, power) end) then
-		return true, ("%s projeté via le serveur (puissance %d)."):format(pl.Name, power)
-	end
-	flingBusy = true
-	task.spawn(function()
-		local ok, err = pcall(function() spinFling(pl, power, 1.1) end)
-		flingBusy = false
-		if not ok then warn("[NeonPanel] Fling : " .. tostring(err)) end
-	end)
-	return true, ("%s projeté (puissance %d, collision côté client)."):format(pl.Name, power)
-end
-
-local function parseFlingPower(s)
-	if s == nil then return 2500 end
-	local n = tonumber((string.gsub(tostring(s), ",", ".")))
-	if not n then return nil end
-	return math.clamp(n, 100, 100000)
-end
-
--- Remplit l'onglet Joueurs : une ligne par joueur avec TP / Suivre / Fling.
-refreshPlayersPage = function()
-	local list = UI.playersList
-	if not list then return end
-	for _, c in ipairs(list:GetChildren()) do
-		if c:IsA("Frame") then c:Destroy() end
-	end
-	local myHrp = getHRP()
-	local players = Players:GetPlayers()
-	table.sort(players, function(a, b) return string.lower(a.Name) < string.lower(b.Name) end)
-	local n = 0
-	for _, pl in ipairs(players) do
-		n += 1
-		local row = new("Frame", { Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = (pl == player) and Color3.fromRGB(10, 32, 66) or Color3.fromRGB(5, 16, 36), BackgroundTransparency = 0.15, BorderSizePixel = 0, LayoutOrder = n, Parent = list })
-		corner(row, 9)
-		local thrp = playerHRP(pl)
-		local distStr = "distance inconnue"
-		if myHrp and thrp then distStr = ("%d studs"):format((thrp.Position - myHrp.Position).Magnitude) end
-		local label = pl.Name
-		if pl.DisplayName and pl.DisplayName ~= "" and pl.DisplayName ~= pl.Name then label = pl.DisplayName .. " (@" .. pl.Name .. ")" end
-		if pl == player then label ..= " — toi" end
-		lbl(row, label, 12, (pl == player) and C.cyan or C.text, Enum.Font.GothamBold, { Size = UDim2.new(1, -250, 0, 18), Position = UDim2.fromOffset(10, 3), TextTruncate = Enum.TextTruncate.AtEnd })
-		lbl(row, distStr, 10, C.dim, Enum.Font.Gotham, { Size = UDim2.new(1, -250, 0, 14), Position = UDim2.fromOffset(10, 21) })
-		if pl == player then
-			local meBtn = makeButton(row, "Fling moi", { Size = UDim2.fromOffset(92, 28), Position = UDim2.new(1, -102, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), TextSize = 11, Radius = 7, Stroke = C.red, TextColor = C.red })
-			meBtn.MouseButton1Click:Connect(function()
-				local ok, msg = flingOne(player, 2500)
-				toast(msg, ok and "success" or "error")
-			end)
+		if targetRoot ~= nil then
+			if pcall(repShp, root, "PhysicsRepRootPart", targetRoot) then done = true end
 		else
-			local tpBtn = makeButton(row, "TP", { Size = UDim2.fromOffset(48, 28), Position = UDim2.new(1, -220, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), TextSize = 11, Radius = 7, Stroke = C.cyan, TextColor = C.cyan })
-			tpBtn.MouseButton1Click:Connect(function()
-				stopFollow()
-				local ok, msg = teleportNearPlayer(pl)
-				toast(msg, ok and "success" or "error")
-			end)
-			local folBtn = makeButton(row, "Suivre", { Size = UDim2.fromOffset(66, 28), Position = UDim2.new(1, -164, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), TextSize = 11, Radius = 7, Stroke = C.gold, TextColor = C.gold })
-			folBtn.MouseButton1Click:Connect(function()
-				local ok, msg = startFollow(pl)
-				toast(msg, ok and "info" or "error")
-			end)
-			local flBtn = makeButton(row, "Fling", { Size = UDim2.fromOffset(66, 28), Position = UDim2.new(1, -90, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), TextSize = 11, Radius = 7, Stroke = C.red, TextColor = C.red })
-			flBtn.MouseButton1Click:Connect(function()
-				stopFollow()
-				local ok, msg = flingOne(pl, 2500)
-				toast(msg, ok and "success" or "error")
-			end)
+			if pcall(repShp, root, "PhysicsRepRootPart", nil) then done = true end
 		end
+		return done
 	end
-	local flingMode = getFlingRemote() and "serveur ✓" or "client (script serveur non détecté)"
-	UI.playersCount.Text = ("%d joueur(s) — Fling : %s"):format(n, flingMode)
-end
 
-flingAllPlayers = function(power)
-	power = power or 2500
-	local remote = getFlingRemote()
-	local targets = {}
-	for _, pl in ipairs(Players:GetPlayers()) do
-		if pl ~= player then
-			if remote then
-				pcall(function() remote:FireServer(pl.Name, power) end)
-			elseif playerHRP(pl) then
-				table.insert(targets, pl)
+	-- Élargit le rayon de simulation du client pour que la cible (même lointaine) soit simulée.
+	local function boostSimRadius()
+		if repSetsim and pcall(repSetsim, 1e9) then return { mode = "setsim" } end
+		if repShp and player then
+			local saved = { mode = "hidden", max = 1000, radius = 1000 }
+			if repGet then
+				local okM, vM = pcall(repGet, player, "MaximumSimulationRadius")
+				if okM and type(vM) == "number" then saved.max = vM end
+				local okR, vR = pcall(repGet, player, "SimulationRadius")
+				if okR and type(vR) == "number" then saved.radius = vR end
 			end
+			local ok1 = pcall(repShp, player, "MaximumSimulationRadius", 1e9)
+			local ok2 = pcall(repShp, player, "SimulationRadius", 1e9)
+			if ok1 or ok2 then return saved end
+		end
+		return nil
+	end
+
+	local function restoreSimRadius(saved)
+		if not saved then return end
+		if saved.mode == "setsim" then
+			pcall(repSetsim, 1000)
+		elseif saved.mode == "hidden" and repShp and player then
+			pcall(repShp, player, "MaximumSimulationRadius", saved.max)
+			pcall(repShp, player, "SimulationRadius", saved.radius)
 		end
 	end
-	if remote then
-		local n = #Players:GetPlayers() - 1
-		if n <= 0 then return false, "Aucun autre joueur connecté." end
-		return true, ("Fling envoyé au serveur pour %d joueur(s) (puissance %d)."):format(n, power)
+
+	-- Projette le personnage local (fling de soi) : vitesse et rotation fortes, tête par-dessus tête.
+	local function flingHrp(hrp, power)
+		local speed = math.clamp((tonumber(power) or 2500) * 6, 4000, 120000)
+		local char = hrp.Parent
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local look = hrp.CFrame.LookVector
+		local flat = Vector3.new(look.X, 0, look.Z)
+		if flat.Magnitude < 0.1 then flat = Vector3.new(0, 0, -1) else flat = flat.Unit end
+		local vel = flat * (-speed * 0.6) + Vector3.new(0, speed, 0)
+		local rot = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * (speed * 2.4)
+		local ok = pcall(function()
+			hrp.Anchored = false
+			hrp.AssemblyLinearVelocity = vel
+			hrp.AssemblyAngularVelocity = rot
+			hrp.Velocity = vel
+			hrp.RotVelocity = rot
+		end)
+		if ok and hum then
+			pcall(function()
+				hum:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+				hum.PlatformStand = true
+			end)
+			task.delay(1.25, function()
+				if hum and hum.Parent then
+					pcall(function() hum.PlatformStand = false end)
+					pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Seated, true) end)
+					pcall(function()
+						if hum.Health > 0 then hum:ChangeState(Enum.HumanoidStateType.GettingUp) end
+					end)
+				end
+			end)
+		end
+		return ok
 	end
-	if #targets == 0 then return false, "Aucun autre joueur avec un personnage chargé." end
-	if flingBusy then return false, "Un fling est déjà en cours, attends qu'il se termine." end
-	flingBusy = true
-	-- Collision : on enchaîne les cibles (0,45 s chacune max).
-	task.spawn(function()
-		local ok, err = pcall(function()
-			for _, pl in ipairs(targets) do
-				if pl.Parent then spinFling(pl, power, 0.45) end
+
+	-- Fling d'une cible : renvoie (true, distance, mode) si la cible a réellement bougé,
+	-- (false, raison) sinon. La cible est projetée loin de nous, vers le haut, avec rotation.
+	local function flingTarget(pl, power, duration)
+		local myHrp = getHRP()
+		local myChar = myHrp and myHrp.Parent
+		local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+		local tchar = pl and pl.Character
+		local thum = tchar and tchar:FindFirstChildOfClass("Humanoid")
+		local function targetPart()
+			if not tchar or not tchar.Parent then return nil end
+			return tchar:FindFirstChild("HumanoidRootPart") or tchar:FindFirstChild("Head")
+		end
+		local thrp = targetPart()
+		if not (myHrp and myChar and thrp) then return false, "personnage introuvable" end
+		if thum and thum.Health <= 0 then return false, "cible déjà morte" end
+		if thrp.Anchored then return false, "cible ancrée (anti-fling)" end
+
+		power = math.clamp(tonumber(power) or 2500, 100, 100000)
+		local limit = tonumber(duration) or 1.0
+		local startPos = thrp.Position
+		local oldCF = myHrp.CFrame
+		local wasAnchored = myHrp.Anchored
+		local fallen = Workspace.FallenPartsDestroyHeight
+		local simSaved = boostSimRadius()
+		local savedRef, savedPart = nil, nil
+		if repGet then
+			local ok1, v1 = pcall(repGet, myHrp, "PhysicsRepRootRef")
+			if ok1 then savedRef = v1 end
+			local ok2, v2 = pcall(repGet, myHrp, "PhysicsRepRootPart")
+			if ok2 then savedPart = v2 end
+		end
+
+		-- Direction : on projette la cible loin de nous (à l'horizontale) + vers le haut.
+		local dx, dz = thrp.Position.X - myHrp.Position.X, thrp.Position.Z - myHrp.Position.Z
+		local dirH
+		if math.abs(dx) + math.abs(dz) > 0.5 then
+			dirH = Vector3.new(dx, 0, dz).Unit
+		else
+			local a = math.random() * math.pi * 2
+			dirH = Vector3.new(math.cos(a), 0, math.sin(a))
+		end
+		local speed = math.clamp(power * 6, 6000, 120000)
+		local launch = dirH * speed + Vector3.new(0, speed * 0.8, 0)
+		local spin = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * (speed * 2.4)
+
+		-- Préparation du personnage local (sans jamais l'ancrer).
+		local savedCollide = {}
+		pcall(function()
+			myHrp.Anchored = false
+			for _, part in ipairs(myChar:GetDescendants()) do
+				if part:IsA("BasePart") then
+					savedCollide[part] = part.CanCollide
+					part.CanCollide = false
+				end
 			end
 		end)
-		flingBusy = false
-		if not ok then warn("[NeonPanel] Fling : " .. tostring(err)) end
-	end)
-	return true, ("Fling lancé sur %d joueur(s) (puissance %d, collision côté client)."):format(#targets, power)
+		if myHum then pcall(function() myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, false) end) end
+		pcall(function() Workspace.FallenPartsDestroyHeight = 0/0 end)
+
+		local moved = 0
+		local mode = "collision"
+
+		-- ÉTAPE 1 — PhysicsRepRootRef (Xeno) : on lie notre racine physique à celle de la cible,
+		-- puis chaque frame on recolle notre position sur la cible et on injecte une vitesse
+		-- et une rotation énormes (notre racine sert de racine physique à l'assemblage cible).
+		if repShp and repIH and setPhysicsRep(myHrp, thrp) then
+			mode = "PhysicsRepRootRef"
+			if myHum then
+				pcall(function()
+					myHum:SetStateEnabled(Enum.HumanoidStateType.Running, false)
+					myHum:ChangeState(Enum.HumanoidStateType.Ragdoll)
+				end)
+			end
+			local t0 = os.clock()
+			pcall(function()
+				while os.clock() - t0 < limit * 0.55 do
+					local curMy = getHRP()
+					local curT = targetPart()
+					if not (curMy and curMy == myHrp and curT) then break end
+					if thum and (thum.Health <= 0 or thum.Parent ~= tchar) then break end
+					setPhysicsRep(curMy, curT)
+					curMy.CFrame = curT.CFrame
+					curMy.AssemblyLinearVelocity = launch
+					curMy.AssemblyAngularVelocity = spin
+					curMy.Velocity = launch
+					curMy.RotVelocity = spin
+					curT.AssemblyLinearVelocity = Vector3.zero
+					curT.AssemblyAngularVelocity = Vector3.zero
+					local d = (curT.Position - startPos).Magnitude
+					if d > moved then moved = d end
+					if moved > 200 then break end
+					RunService.Heartbeat:Wait()
+				end
+			end)
+			pcall(function() setPhysicsRep(myHrp, nil) end)
+			if myHum then
+				pcall(function()
+					myHum:SetStateEnabled(Enum.HumanoidStateType.Running, true)
+					if myHum.Health > 0 then myHum:ChangeState(Enum.HumanoidStateType.Running) end
+				end)
+			end
+			pcall(function()
+				myHrp.AssemblyLinearVelocity = Vector3.zero
+				myHrp.AssemblyAngularVelocity = Vector3.zero
+				myHrp.Velocity = Vector3.zero
+				myHrp.RotVelocity = Vector3.zero
+				myHrp.CFrame = oldCF
+			end)
+		end
+
+		-- ÉTAPE 2 — Repli collision (SkidFling / Fling Deluxe) si la cible n'a pas bougé.
+		local aliveTarget = tchar.Parent ~= nil and (not thum or (thum.Parent == tchar and thum.Health > 0))
+		if moved < 12 and aliveTarget and myHrp.Parent then
+			pcall(function()
+				local oldBv = myHrp:FindFirstChild("NCP_FlingVel")
+				if oldBv then oldBv:Destroy() end
+			end)
+			local bv = nil
+			local okBv, newBv = pcall(function()
+				local b = Instance.new("BodyVelocity")
+				b.Name = "NCP_FlingVel"
+				b.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+				b.Velocity = Vector3.new(9e8, 9e8, 9e8)
+				b.Parent = myHrp
+				return b
+			end)
+			if okBv then
+				bv = newBv
+				Debris:AddItem(bv, 8)
+			end
+			local big = 9e8
+			local colVel = dirH * big + Vector3.new(0, big * 0.9, 0)
+			local colSpin = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * (big * 2.4)
+			local offsets = {
+				Vector3.new(0, 1.5, 0), Vector3.new(0, -1.5, 0),
+				Vector3.new(2.25, 1.5, -2.25), Vector3.new(-2.25, -1.5, 2.25),
+			}
+			local t0 = os.clock()
+			local i = 0
+			pcall(function()
+				while os.clock() - t0 < limit * 0.75 do
+					local curMy = getHRP()
+					local curT = targetPart()
+					if not (curMy and curMy == myHrp and curT) then break end
+					if thum and (thum.Health <= 0 or thum.Parent ~= tchar) then break end
+					i += 1
+					local off = offsets[(i % 4) + 1]
+					curMy.CFrame = curT.CFrame * CFrame.new(off.X, off.Y, off.Z) * CFrame.Angles(math.rad(100 * i), 0, 0)
+					curMy.AssemblyLinearVelocity = colVel
+					curMy.AssemblyAngularVelocity = colSpin
+					curMy.Velocity = colVel
+					curMy.RotVelocity = colSpin
+					if bv then pcall(function() bv.Velocity = colVel end) end
+					local d = (curT.Position - startPos).Magnitude
+					if d > moved then moved = d end
+					if moved > 60 then break end
+					RunService.Heartbeat:Wait()
+				end
+			end)
+			pcall(function() if bv then bv:Destroy() end end)
+			bv = nil
+			mode = (mode == "PhysicsRepRootRef") and "PhysicsRepRootRef + collision" or "collision"
+		end
+
+		-- Nettoyage : on détache la racine physique AVANT de remettre notre personnage à sa place.
+		pcall(function()
+			if savedRef ~= nil then
+				repShp(myHrp, "PhysicsRepRootRef", savedRef)
+				if savedPart ~= nil then repShp(myHrp, "PhysicsRepRootPart", savedPart) end
+			else
+				setPhysicsRep(myHrp, nil)
+			end
+		end)
+		pcall(function()
+			local stopAt = os.clock() + 0.14
+			repeat
+				local curMy = getHRP()
+				if not curMy or curMy ~= myHrp then break end
+				curMy.CFrame = oldCF
+				curMy.AssemblyLinearVelocity = Vector3.zero
+				curMy.AssemblyAngularVelocity = Vector3.zero
+				curMy.Velocity = Vector3.zero
+				curMy.RotVelocity = Vector3.zero
+				RunService.Heartbeat:Wait()
+			until os.clock() >= stopAt
+		end)
+		pcall(function()
+			for part, canCollide in pairs(savedCollide) do
+				if part and part.Parent then part.CanCollide = canCollide end
+			end
+		end)
+		if myHum then
+			pcall(function()
+				myHum:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+				myHum:SetStateEnabled(Enum.HumanoidStateType.Running, true)
+				myHum.PlatformStand = false
+				if myHum.Health > 0 then myHum:ChangeState(Enum.HumanoidStateType.GettingUp) end
+			end)
+		end
+		pcall(function() Workspace.FallenPartsDestroyHeight = fallen end)
+		restoreSimRadius(simSaved)
+		pcall(function()
+			if myHrp and myHrp.Parent then myHrp.Anchored = wasAnchored end
+		end)
+
+		-- Vérification réelle : on laisse la réplication arriver puis on mesure le déplacement.
+		task.wait(0.22)
+		local endPart = targetPart()
+		local endDist = moved
+		if endPart then
+			local d = (endPart.Position - startPos).Magnitude
+			if d > endDist then endDist = d end
+		end
+		local goneOrDead = endPart == nil
+		if thum and (thum.Parent ~= tchar or thum.Health <= 0) then goneOrDead = true end
+		if goneOrDead then
+			return true, -1, mode .. " · cible éliminée"
+		end
+		if endDist >= 25 then
+			return true, endDist, mode
+		end
+		return false, ("aucun effet (%d studs)"):format(math.floor(endDist + 0.5))
+	end
+
+	-- RemoteEvent créé par le script serveur optionnel (neon-fling-server.luau).
+	local function getFlingRemote()
+		local ok, rs = pcall(function() return game:GetService("ReplicatedStorage") end)
+		if not ok or not rs then return nil end
+		local remote = rs:FindFirstChild("NeonChristmasFling")
+		if remote and remote:IsA("RemoteEvent") then return remote end
+		return nil
+	end
+
+	function flingOne(pl, power)
+		if flingBusy then return false, "Un fling est déjà en cours, attends qu'il se termine." end
+		if not pl or not pl.Parent then return false, "Joueur introuvable." end
+		power = math.clamp(tonumber(power) or 2500, 100, 100000)
+		local hrp = playerHRP(pl)
+		if not hrp then return false, ("Le personnage de %s n'est pas chargé."):format(pl.Name) end
+		if pl == player then
+			if not flingHrp(hrp, power) then return false, "Impossible de te projeter." end
+			return true, ("Tu as été projeté (puissance %d) !"):format(power)
+		end
+		-- Cible = autre joueur : serveur si le script serveur est installé, sinon fling côté client.
+		local remote = getFlingRemote()
+		if remote and pcall(function() remote:FireServer(pl.Name, power) end) then
+			return true, ("%s projeté via le serveur (puissance %d)."):format(pl.Name, power)
+		end
+		flingBusy = true
+		task.spawn(function()
+			local pok, ok, dist, mode = pcall(flingTarget, pl, power, 1.0)
+			flingBusy = false
+			if pok and ok then
+				if type(dist) == "number" and dist >= 0 then
+					toast(("%s projeté à %d studs ! (%s)"):format(pl.Name, math.floor(dist + 0.5), tostring(mode)), "success")
+				else
+					toast(("%s projeté hors de la map ! (%s)"):format(pl.Name, tostring(mode)), "success")
+				end
+			elseif pok then
+				toast(("Fling sans effet sur %s : %s"):format(pl.Name, tostring(dist)), "error")
+			else
+				warn("[NeonPanel] Fling : " .. tostring(ok))
+				toast(("Erreur pendant le fling de %s (voir la console)."):format(pl.Name), "error")
+			end
+		end)
+		return true, ("Projection de %s lancée (puissance %d)…"):format(pl.Name, power)
+	end
+
+	function parseFlingPower(s)
+		if s == nil then return 2500 end
+		local n = tonumber((string.gsub(tostring(s), ",", ".")))
+		if not n then return nil end
+		return math.clamp(n, 100, 100000)
+	end
+
+	-- Remplit l'onglet Joueurs : une ligne par joueur avec TP / Suivre / Fling.
+	refreshPlayersPage = function()
+		local list = UI.playersList
+		if not list then return end
+		for _, c in ipairs(list:GetChildren()) do
+			if c:IsA("Frame") then c:Destroy() end
+		end
+		local myHrp = getHRP()
+		local players = Players:GetPlayers()
+		table.sort(players, function(a, b) return string.lower(a.Name) < string.lower(b.Name) end)
+		local n = 0
+		for _, pl in ipairs(players) do
+			n += 1
+			local row = new("Frame", { Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = (pl == player) and Color3.fromRGB(10, 32, 66) or Color3.fromRGB(5, 16, 36), BackgroundTransparency = 0.15, BorderSizePixel = 0, LayoutOrder = n, Parent = list })
+			corner(row, 9)
+			local thrp = playerHRP(pl)
+			local distStr = "distance inconnue"
+			if myHrp and thrp then distStr = ("%d studs"):format((thrp.Position - myHrp.Position).Magnitude) end
+			local label = pl.Name
+			if pl.DisplayName and pl.DisplayName ~= "" and pl.DisplayName ~= pl.Name then label = pl.DisplayName .. " (@" .. pl.Name .. ")" end
+			if pl == player then label ..= " — toi" end
+			lbl(row, label, 12, (pl == player) and C.cyan or C.text, Enum.Font.GothamBold, { Size = UDim2.new(1, -250, 0, 18), Position = UDim2.fromOffset(10, 3), TextTruncate = Enum.TextTruncate.AtEnd })
+			lbl(row, distStr, 10, C.dim, Enum.Font.Gotham, { Size = UDim2.new(1, -250, 0, 14), Position = UDim2.fromOffset(10, 21) })
+			if pl == player then
+				local meBtn = makeButton(row, "Fling moi", { Size = UDim2.fromOffset(92, 28), Position = UDim2.new(1, -102, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), TextSize = 11, Radius = 7, Stroke = C.red, TextColor = C.red })
+				meBtn.MouseButton1Click:Connect(function()
+					local ok, msg = flingOne(player, 2500)
+					toast(msg, ok and "success" or "error")
+				end)
+			else
+				local tpBtn = makeButton(row, "TP", { Size = UDim2.fromOffset(48, 28), Position = UDim2.new(1, -220, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), TextSize = 11, Radius = 7, Stroke = C.cyan, TextColor = C.cyan })
+				tpBtn.MouseButton1Click:Connect(function()
+					stopFollow()
+					local ok, msg = teleportNearPlayer(pl)
+					toast(msg, ok and "success" or "error")
+				end)
+				local folBtn = makeButton(row, "Suivre", { Size = UDim2.fromOffset(66, 28), Position = UDim2.new(1, -164, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), TextSize = 11, Radius = 7, Stroke = C.gold, TextColor = C.gold })
+				folBtn.MouseButton1Click:Connect(function()
+					local ok, msg = startFollow(pl)
+					toast(msg, ok and "info" or "error")
+				end)
+				local flBtn = makeButton(row, "Fling", { Size = UDim2.fromOffset(66, 28), Position = UDim2.new(1, -90, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), TextSize = 11, Radius = 7, Stroke = C.red, TextColor = C.red })
+				flBtn.MouseButton1Click:Connect(function()
+					stopFollow()
+					local ok, msg = flingOne(pl, 2500)
+					toast(msg, ok and "success" or "error")
+				end)
+			end
+		end
+		local flingMode = getFlingRemote() and "serveur ✓" or FLING_MODE
+		UI.playersCount.Text = ("%d joueur(s) — Fling : %s"):format(n, flingMode)
+	end
+
+	flingAllPlayers = function(power)
+		if flingBusy then return false, "Un fling est déjà en cours, attends qu'il se termine." end
+		power = math.clamp(tonumber(power) or 2500, 100, 100000)
+		local remote = getFlingRemote()
+		local targets = {}
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl ~= player then
+				local hum = pl.Character and pl.Character:FindFirstChildOfClass("Humanoid")
+				if remote or (playerHRP(pl) and (not hum or hum.Health > 0)) then
+					table.insert(targets, pl)
+				end
+			end
+		end
+		if #targets == 0 then return false, "Aucun autre joueur vivant avec un personnage chargé." end
+		if remote then
+			local sent = 0
+			for _, pl in ipairs(targets) do
+				if pcall(function() remote:FireServer(pl.Name, power) end) then sent += 1 end
+			end
+			if sent == 0 then return false, "Impossible d'envoyer le fling au serveur." end
+			return true, ("Fling serveur envoyé pour %d joueur(s) (puissance %d)."):format(sent, power)
+		end
+		flingBusy = true
+		-- Côté client : on enchaîne les cibles et on mesure celles qui sont vraiment parties.
+		task.spawn(function()
+			local done, far, best = 0, 0, 0
+			for _, pl in ipairs(targets) do
+				if not pl.Parent or not playerHRP(pl) then continue end
+				local pok, ok, dist = pcall(flingTarget, pl, power, 0.8)
+				done += 1
+				if pok and ok then
+					far += 1
+					if type(dist) == "number" and dist > best then best = dist end
+				end
+				if done < #targets then task.wait(0.08) end
+			end
+			flingBusy = false
+			if far > 0 then
+				local extra = best > 0 and (" (jusqu'à %d studs)"):format(math.floor(best + 0.5)) or ""
+				toast(("Fling tous : %d/%d joueur(s) projeté(s)%s"):format(far, #targets, extra), "success")
+			else
+				toast(("Fling tous : aucun effet (%d cible(s) testée(s))."):format(done), "error")
+			end
+		end)
+		return true, ("Fling lancé sur %d joueur(s) (puissance %d)…"):format(#targets, power)
+	end
 end
 
 local cmdList, cmdLookup
