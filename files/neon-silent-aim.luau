@@ -1,7 +1,7 @@
 --!nonstrict
 --==============================================================
 --  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
---  v1.7 - Boutons déplaçables, sans menu ni clé :
+--  v1.8 - Boutons déplaçables, sans menu ni clé :
 --    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
 --      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
 --      Les coéquipiers sont ignorés (Team Roblox, attributs du jeu,
@@ -651,7 +651,7 @@ local function installGodHook()
 	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 	if not hum then return end -- réessaie à la frame suivante
 	godHookTried = true
-	-- 1) Humanoid:TakeDamage(...) ignoré pour ton personnage.
+	-- Humanoid:TakeDamage(...) ignoré pour ton personnage.
 	pcall(function()
 		local oldNamecall
 		oldNamecall = hookmetamethod(hum, "__namecall", function(self, ...)
@@ -664,31 +664,38 @@ local function installGodHook()
 			return oldNamecall(self, ...)
 		end)
 	end)
-	-- 2) Écritures de Health à la baisse ignorées (scripts du jeu).
-	pcall(function()
-		local oldNewIndex
-		oldNewIndex = hookmetamethod(hum, "__newindex", function(self, prop, value)
-			if shared.godMode and prop == "Health" and typeof(self) == "Instance" and self:IsA("Humanoid") and self.Parent == player.Character then
-				if typeof(value) == "number" and value < self.Health then return end
-			end
-			return oldNewIndex(self, prop, value)
-		end)
-	end)
 end
 
 local lastGodHum
+local godShown = { hp = -1, max = -1 }
+local function applyGod(hum)
+	pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false) end)
+	pcall(function() hum.RequiresNeck = false end)
+	pcall(function() hum.BreakJointsOnDeath = false end)
+	-- Vie maximale boostée (si le jeu la laisse faire) + ForceField anti-explosions.
+	pcall(function()
+		if hum:GetAttribute("NSA_OrigMax") == nil then hum:SetAttribute("NSA_OrigMax", hum.MaxHealth) end
+		if hum.MaxHealth < 1000 then hum.MaxHealth = 1000 end
+	end)
+	pcall(function() hum.Health = hum.MaxHealth end)
+	local ch = hum.Parent
+	if ch and not ch:FindFirstChild("NSA_ForceField") then
+		local ff = Instance.new("ForceField")
+		ff.Name = "NSA_ForceField"
+		ff.Visible = false
+		ff.Parent = ch
+	end
+end
+
 local function restoreHealth()
-	local ch = player.Character
-	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
 	if not shared.godMode then return end
 	installGodHook()
+	local ch = player.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
 	if not hum then return end
 	if hum ~= lastGodHum then
 		lastGodHum = hum
-		-- Nouveau personnage : on bloque l'état mort et la perte du cou.
-		pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false) end)
-		pcall(function() hum.RequiresNeck = false end)
-		pcall(function() hum.BreakJointsOnDeath = false end)
+		applyGod(hum)
 	end
 	if hum.Health < hum.MaxHealth then
 		pcall(function() hum.Health = hum.MaxHealth end)
@@ -930,9 +937,15 @@ local function setGodMode(on)
 		restoreHealth()
 	elseif lastGodHum and lastGodHum.Parent then
 		local hum = lastGodHum
+		local orig = hum:GetAttribute("NSA_OrigMax")
+		pcall(function() hum:SetAttribute("NSA_OrigMax", nil) end)
+		if orig then pcall(function() hum.MaxHealth = orig end) end
 		pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Dead, true) end)
 		pcall(function() hum.RequiresNeck = true end)
 		pcall(function() hum.BreakJointsOnDeath = true end)
+		local ch = hum.Parent
+		local ff = ch and ch:FindFirstChild("NSA_ForceField")
+		if ff then pcall(function() ff:Destroy() end) end
 	end
 	updateGodButton()
 end
@@ -1003,6 +1016,17 @@ local aimConn = RunService.RenderStepped:Connect(function(dt)
 		for _, p in ipairs(Players:GetPlayers()) do ensureEsp(p) end
 		for _, p in ipairs(Players:GetPlayers()) do
 			if not p.Character then clearEsp(p) end
+		end
+	end
+	-- INVINCIBLE : santé affichée en direct sur le bouton.
+	if shared.godMode then
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			local hp, mx = math.floor(hum.Health + 0.5), math.floor(hum.MaxHealth + 0.5)
+			if hp ~= godShown.hp or mx ~= godShown.max then
+				godShown.hp, godShown.max = hp, mx
+				if godSub and godSub.Parent then godSub.Text = ("HP %d / %d"):format(hp, mx) end
+			end
 		end
 	end
 end)
