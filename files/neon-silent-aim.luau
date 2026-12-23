@@ -1,7 +1,7 @@
 --!nonstrict
 --==============================================================
 --  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
---  v1.5 - Boutons déplaçables, sans menu ni clé :
+--  v1.6 - Boutons déplaçables, sans menu ni clé :
 --    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
 --      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
 --      Les coéquipiers sont ignorés (Team Roblox, attributs du jeu,
@@ -13,6 +13,8 @@
 --      fait face (anti-Deflect) et tu esquives ses coups à courte portée.
 --    - AUTO KILL : second bouton, te téléporte sur les joueurs (hors
 --      coéquipiers) et active ton arme automatiquement.
+--    - GOD MODE : troisième bouton, restaure ta santé chaque frame et
+--      bloque les appels TakeDamage côté client.
 --    - Le combat ne s'active QUE pendant un clic gauche ou droit maintenu.
 --  À utiliser uniquement sur ton propre jeu.
 --==============================================================
@@ -41,12 +43,13 @@ if type(genv.__NSA_Cleanup) == "function" then
 end
 local shared = genv.__NSA_State
 if type(shared) ~= "table" then
-	shared = { enabled = false, holding = false, autoKill = false, target = nil, targetPart = nil, targetPos = nil, hooksDone = false, hooksOk = false }
+	shared = { enabled = false, holding = false, autoKill = false, godMode = false, target = nil, targetPart = nil, targetPos = nil, hooksDone = false, hooksOk = false }
 	genv.__NSA_State = shared
 end
 shared.enabled = false
 shared.holding = false
 shared.autoKill = false
+shared.godMode = false
 shared.target, shared.targetPart, shared.targetPos = nil, nil, nil
 
 local function uiParent()
@@ -639,6 +642,40 @@ local katanaConn = RunService.Heartbeat:Connect(function()
 end)
 
 --==============================================================
+--  GOD MODE : santé restaurée chaque frame + TakeDamage bloqué
+--==============================================================
+local godHookTried = false
+local function installGodHook()
+	if godHookTried then return end
+	if typeof(hookmetamethod) ~= "function" then return end
+	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if not hum then return end
+	godHookTried = true
+	pcall(function()
+		local oldNamecall
+		oldNamecall = hookmetamethod(hum, "__namecall", function(self, ...)
+			if shared.godMode then
+				local okM, method = pcall(getnamecallmethod)
+				if okM and method == "TakeDamage" and typeof(self) == "Instance" and self:IsA("Humanoid") and self.Parent == player.Character then
+					return
+				end
+			end
+			return oldNamecall(self, ...)
+		end)
+	end)
+end
+
+local godConn = RunService.Heartbeat:Connect(function()
+	if not shared.godMode then return end
+	local ch = player.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	if not hum then return end
+	if hum.Health < hum.MaxHealth then
+		pcall(function() hum.Health = hum.MaxHealth end)
+	end
+end)
+
+--==============================================================
 --  INTERFACE : BOUTONS DÉPLAÇABLES
 --==============================================================
 local gui = Instance.new("ScreenGui")
@@ -732,6 +769,48 @@ killSub.TextColor3 = Color3.fromRGB(150, 186, 220)
 killSub.Text = "OFF · TP + attaque auto"
 killSub.Parent = killBtn
 
+local godBtn = Instance.new("TextButton")
+godBtn.Name = "GodMode"
+godBtn.Size = UDim2.fromOffset(164, 54)
+godBtn.Position = UDim2.new(1, -184, 0.5, 148)
+godBtn.BackgroundColor3 = Color3.fromRGB(8, 22, 48)
+godBtn.BackgroundTransparency = 0.05
+godBtn.Text = ""
+godBtn.AutoButtonColor = false
+godBtn.BorderSizePixel = 0
+godBtn.Active = true
+godBtn.Parent = gui
+local godCorner = Instance.new("UICorner")
+godCorner.CornerRadius = UDim.new(0, 14)
+godCorner.Parent = godBtn
+local godStroke = Instance.new("UIStroke")
+godStroke.Color = Color3.fromRGB(72, 255, 170)
+godStroke.Thickness = 1.6
+godStroke.Transparency = 0.15
+godStroke.Parent = godBtn
+
+local godTitle = Instance.new("TextLabel")
+godTitle.Name = "Title"
+godTitle.BackgroundTransparency = 1
+godTitle.Size = UDim2.new(1, -16, 0, 20)
+godTitle.Position = UDim2.fromOffset(8, 8)
+godTitle.Font = Enum.Font.GothamBold
+godTitle.TextSize = 14
+godTitle.TextColor3 = Color3.fromRGB(238, 250, 255)
+godTitle.Text = "🛡 GOD MODE"
+godTitle.Parent = godBtn
+
+local godSub = Instance.new("TextLabel")
+godSub.Name = "Sub"
+godSub.BackgroundTransparency = 1
+godSub.Size = UDim2.new(1, -16, 0, 18)
+godSub.Position = UDim2.fromOffset(8, 28)
+godSub.Font = Enum.Font.Gotham
+godSub.TextSize = 11
+godSub.TextColor3 = Color3.fromRGB(150, 186, 220)
+godSub.Text = "OFF · clique pour activer"
+godSub.Parent = godBtn
+
 local function updateButton()
 	if not btn.Parent then return end
 	if shared.enabled then
@@ -798,6 +877,31 @@ local function setAutoKill(on)
 	updateKillButton()
 end
 
+local function updateGodButton()
+	if not godBtn.Parent then return end
+	if shared.godMode then
+		godBtn.BackgroundColor3 = Color3.fromRGB(8, 32, 22)
+		godStroke.Color = Color3.fromRGB(72, 255, 170)
+		godTitle.TextColor3 = Color3.fromRGB(72, 255, 170)
+		godTitle.Text = "🛡 GOD MODE · ON"
+		godSub.Text = "Santé restaurée en continu"
+		godSub.TextColor3 = Color3.fromRGB(72, 255, 170)
+	else
+		godBtn.BackgroundColor3 = Color3.fromRGB(8, 22, 48)
+		godStroke.Color = Color3.fromRGB(72, 255, 170)
+		godTitle.TextColor3 = Color3.fromRGB(238, 250, 255)
+		godTitle.Text = "🛡 GOD MODE"
+		godSub.Text = "OFF · clique pour activer"
+		godSub.TextColor3 = Color3.fromRGB(150, 186, 220)
+	end
+end
+
+local function setGodMode(on)
+	shared.godMode = on and true or false
+	if shared.godMode then installGodHook() end
+	updateGodButton()
+end
+
 -- Clic = activer / couper ; glisser = déplacer le bouton.
 local dragConns = {}
 local function makeDraggable(button, onToggle)
@@ -826,6 +930,7 @@ local function makeDraggable(button, onToggle)
 end
 makeDraggable(btn, function() setEnabled(not shared.enabled) end)
 makeDraggable(killBtn, function() setAutoKill(not shared.autoKill) end)
+makeDraggable(godBtn, function() setGodMode(not shared.godMode) end)
 
 --==============================================================
 --  BOUCLE : cible, maintien souris, ESP
@@ -927,9 +1032,11 @@ local function cleanup()
 	pcall(function() aimConn:Disconnect() end)
 	pcall(function() katanaConn:Disconnect() end)
 	pcall(function() killConn:Disconnect() end)
+	pcall(function() godConn:Disconnect() end)
 	for _, c in ipairs(dragConns) do pcall(function() c:Disconnect() end) end
 	pcall(function() if watchConn then watchConn:Disconnect() end end)
 	shared.autoKill = false
+	shared.godMode = false
 	pcall(restoreTool)
 	clearAllEsp()
 	pcall(function() gui:Destroy() end)
@@ -937,3 +1044,4 @@ end
 genv.__NSA_Cleanup = cleanup
 updateButton()
 updateKillButton()
+updateGodButton()

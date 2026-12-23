@@ -166,7 +166,7 @@
     {
       "id": "neon-silent-aim",
       "title": "Neon Silent Aim",
-      "version": "1.5",
+      "version": "1.6",
       "status": "ready",
       "category": "Script autonome",
       "icon": "🎯",
@@ -184,6 +184,7 @@
         "Détection des coéquipiers : Team Roblox, attributs Team/TeamId du joueur ou du personnage, liste TEAMMATE_NAMES et amis Roblox (IGNORE_FRIENDS) sont ignorés par le Silent Aim et l'AUTO KILL",
         "AUTO KILL : se téléporte sur la cible (celle du Silent Aim ou la plus proche) et active l'arme équipée toutes les 0,15 s",
         "AUTO KILL : l'arme n'est activée qu'une fois réellement équipée (Activate + firesignal + mouse1click si disponibles)",
+        "GOD MODE : santé restaurée chaque frame et appels `Humanoid:TakeDamage` bloqués côté client",
         "ESP à travers les murs : Highlight AlwaysOnTop + nom et distance au-dessus de la tête",
         "Le combat n'agit que pendant un clic gauche ou droit maintenu (cône 120°, portée 1000 studs)"
       ],
@@ -205,8 +206,8 @@
       "loaderFile": "neon-silent-aim-loader.luau",
       "loaderLabel": "Loader Xeno (loadstring)",
       "mirrors": [
-        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/r31h5j.luau" },
-        { "label": "dpaste.com", "url": "https://dpaste.com/G8E7ST644.txt" }
+        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/uswiof.luau" },
+        { "label": "dpaste.com", "url": "https://dpaste.com/H78KHV4AX.txt" }
       ],
       "files": [
         {
