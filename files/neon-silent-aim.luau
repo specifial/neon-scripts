@@ -1,7 +1,7 @@
 --!nonstrict
 --==============================================================
 --  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
---  v1.6 - Boutons déplaçables, sans menu ni clé :
+--  v1.7 - Boutons déplaçables, sans menu ni clé :
 --    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
 --      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
 --      Les coéquipiers sont ignorés (Team Roblox, attributs du jeu,
@@ -13,8 +13,8 @@
 --      fait face (anti-Deflect) et tu esquives ses coups à courte portée.
 --    - AUTO KILL : second bouton, te téléporte sur les joueurs (hors
 --      coéquipiers) et active ton arme automatiquement.
---    - GOD MODE : troisième bouton, restaure ta santé chaque frame et
---      bloque les appels TakeDamage côté client.
+--    - INVINCIBLE : troisième bouton, santé restaurée en continu, état
+--      mort désactivé et dégâts TakeDamage bloqués côté client.
 --    - Le combat ne s'active QUE pendant un clic gauche ou droit maintenu.
 --  À utiliser uniquement sur ton propre jeu.
 --==============================================================
@@ -642,15 +642,16 @@ local katanaConn = RunService.Heartbeat:Connect(function()
 end)
 
 --==============================================================
---  GOD MODE : santé restaurée chaque frame + TakeDamage bloqué
+--  INVINCIBLE : santé restaurée en continu, état mort et dégâts bloqués
 --==============================================================
 local godHookTried = false
 local function installGodHook()
 	if godHookTried then return end
 	if typeof(hookmetamethod) ~= "function" then return end
 	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-	if not hum then return end
+	if not hum then return end -- réessaie à la frame suivante
 	godHookTried = true
+	-- 1) Humanoid:TakeDamage(...) ignoré pour ton personnage.
 	pcall(function()
 		local oldNamecall
 		oldNamecall = hookmetamethod(hum, "__namecall", function(self, ...)
@@ -663,17 +664,43 @@ local function installGodHook()
 			return oldNamecall(self, ...)
 		end)
 	end)
+	-- 2) Écritures de Health à la baisse ignorées (scripts du jeu).
+	pcall(function()
+		local oldNewIndex
+		oldNewIndex = hookmetamethod(hum, "__newindex", function(self, prop, value)
+			if shared.godMode and prop == "Health" and typeof(self) == "Instance" and self:IsA("Humanoid") and self.Parent == player.Character then
+				if typeof(value) == "number" and value < self.Health then return end
+			end
+			return oldNewIndex(self, prop, value)
+		end)
+	end)
 end
 
-local godConn = RunService.Heartbeat:Connect(function()
-	if not shared.godMode then return end
+local lastGodHum
+local function restoreHealth()
 	local ch = player.Character
 	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	if not shared.godMode then return end
+	installGodHook()
 	if not hum then return end
+	if hum ~= lastGodHum then
+		lastGodHum = hum
+		-- Nouveau personnage : on bloque l'état mort et la perte du cou.
+		pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false) end)
+		pcall(function() hum.RequiresNeck = false end)
+		pcall(function() hum.BreakJointsOnDeath = false end)
+	end
 	if hum.Health < hum.MaxHealth then
 		pcall(function() hum.Health = hum.MaxHealth end)
 	end
-end)
+end
+
+-- Plusieurs moments du pas physique pour repasser avant la réplication.
+local godConn = RunService.Heartbeat:Connect(restoreHealth)
+local godConn2
+pcall(function() godConn2 = RunService.PreSimulation:Connect(restoreHealth) end)
+local godConn3
+pcall(function() godConn3 = RunService.Stepped:Connect(restoreHealth) end)
 
 --==============================================================
 --  INTERFACE : BOUTONS DÉPLAÇABLES
@@ -797,7 +824,7 @@ godTitle.Position = UDim2.fromOffset(8, 8)
 godTitle.Font = Enum.Font.GothamBold
 godTitle.TextSize = 14
 godTitle.TextColor3 = Color3.fromRGB(238, 250, 255)
-godTitle.Text = "🛡 GOD MODE"
+godTitle.Text = "🛡 INVINCIBLE"
 godTitle.Parent = godBtn
 
 local godSub = Instance.new("TextLabel")
@@ -883,14 +910,14 @@ local function updateGodButton()
 		godBtn.BackgroundColor3 = Color3.fromRGB(8, 32, 22)
 		godStroke.Color = Color3.fromRGB(72, 255, 170)
 		godTitle.TextColor3 = Color3.fromRGB(72, 255, 170)
-		godTitle.Text = "🛡 GOD MODE · ON"
-		godSub.Text = "Santé restaurée en continu"
+		godTitle.Text = "🛡 INVINCIBLE · ON"
+		godSub.Text = "Santé et état mort bloqués"
 		godSub.TextColor3 = Color3.fromRGB(72, 255, 170)
 	else
 		godBtn.BackgroundColor3 = Color3.fromRGB(8, 22, 48)
 		godStroke.Color = Color3.fromRGB(72, 255, 170)
 		godTitle.TextColor3 = Color3.fromRGB(238, 250, 255)
-		godTitle.Text = "🛡 GOD MODE"
+		godTitle.Text = "🛡 INVINCIBLE"
 		godSub.Text = "OFF · clique pour activer"
 		godSub.TextColor3 = Color3.fromRGB(150, 186, 220)
 	end
@@ -898,7 +925,15 @@ end
 
 local function setGodMode(on)
 	shared.godMode = on and true or false
-	if shared.godMode then installGodHook() end
+	if shared.godMode then
+		installGodHook()
+		restoreHealth()
+	elseif lastGodHum and lastGodHum.Parent then
+		local hum = lastGodHum
+		pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Dead, true) end)
+		pcall(function() hum.RequiresNeck = true end)
+		pcall(function() hum.BreakJointsOnDeath = true end)
+	end
 	updateGodButton()
 end
 
@@ -1033,9 +1068,12 @@ local function cleanup()
 	pcall(function() katanaConn:Disconnect() end)
 	pcall(function() killConn:Disconnect() end)
 	pcall(function() godConn:Disconnect() end)
+	if godConn2 then pcall(function() godConn2:Disconnect() end) end
+	if godConn3 then pcall(function() godConn3:Disconnect() end) end
 	for _, c in ipairs(dragConns) do pcall(function() c:Disconnect() end) end
 	pcall(function() if watchConn then watchConn:Disconnect() end end)
 	shared.autoKill = false
+	if shared.godMode then setGodMode(false) end
 	shared.godMode = false
 	pcall(restoreTool)
 	clearAllEsp()
