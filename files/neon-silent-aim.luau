@@ -1,7 +1,7 @@
 --!nonstrict
 --==============================================================
 --  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
---  v1.8 - Boutons déplaçables, sans menu ni clé :
+--  v1.9 - Boutons déplaçables, sans menu ni clé :
 --    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
 --      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
 --      Les coéquipiers sont ignorés (Team Roblox, attributs du jeu,
@@ -15,7 +15,8 @@
 --      coéquipiers) et active ton arme automatiquement.
 --    - INVINCIBLE : troisième bouton, santé restaurée en continu, état
 --      mort désactivé et dégâts TakeDamage bloqués côté client.
---    - Le combat ne s'active QUE pendant un clic gauche ou droit maintenu.
+--    - Le combat ne s'active QUE pendant un clic gauche/droit maintenu,
+--      ou une gâchette L2 / R2 de manette maintenue.
 --  À utiliser uniquement sur ton propre jeu.
 --==============================================================
 local Players = game:GetService("Players")
@@ -862,7 +863,7 @@ local function updateButton()
 			sub.TextColor3 = Color3.fromRGB(103, 232, 255)
 		else
 			title.Text = "🎯 SILENT AIM · ON"
-			sub.Text = "Maintiens clic gauche / droit"
+			sub.Text = "Maintiens clic ou L2 / R2"
 			sub.TextColor3 = Color3.fromRGB(255, 214, 102)
 		end
 	else
@@ -981,7 +982,49 @@ makeDraggable(killBtn, function() setAutoKill(not shared.autoKill) end)
 makeDraggable(godBtn, function() setGodMode(not shared.godMode) end)
 
 --==============================================================
---  BOUCLE : cible, maintien souris, ESP
+--  MANETTE : L2 / R2 maintenus = clic gauche / droit maintenu
+--==============================================================
+local GAMEPAD_TRIGGERS = {
+	[Enum.KeyCode.ButtonL2] = true,
+	[Enum.KeyCode.ButtonR2] = true,
+}
+local gamepadHeld = {}
+
+local function isGamepadTriggerHeld()
+	for code in pairs(GAMEPAD_TRIGGERS) do
+		if gamepadHeld[code] then return true end
+	end
+	if typeof(UserInputService.GetConnectedGamepads) == "function"
+		and typeof(UserInputService.IsGamepadButtonPressed) == "function" then
+		local ok, pads = pcall(function() return UserInputService:GetConnectedGamepads() end)
+		if ok and type(pads) == "table" then
+			for _, pad in ipairs(pads) do
+				for code in pairs(GAMEPAD_TRIGGERS) do
+					local okP, pressed = pcall(function()
+						return UserInputService:IsGamepadButtonPressed(pad, code)
+					end)
+					if okP and pressed then return true end
+				end
+			end
+		end
+	end
+	return false
+end
+
+local gamepadBeganConn = UserInputService.InputBegan:Connect(function(input)
+	if GAMEPAD_TRIGGERS[input.KeyCode]
+		and tostring(input.UserInputType):find("Gamepad", 1, true) then
+		gamepadHeld[input.KeyCode] = true
+	end
+end)
+local gamepadEndedConn = UserInputService.InputEnded:Connect(function(input)
+	if GAMEPAD_TRIGGERS[input.KeyCode] then
+		gamepadHeld[input.KeyCode] = nil
+	end
+end)
+
+--==============================================================
+--  BOUCLE : cible, maintien souris / manette, ESP
 --==============================================================
 local espClock = 0
 local lastArmed = nil
@@ -996,6 +1039,7 @@ local aimConn = RunService.RenderStepped:Connect(function(dt)
 	shared.holding = shared.enabled and (
 		UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
 		or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+		or isGamepadTriggerHeld()
 	)
 	local pl, part, pos = aimFind()
 	shared.target, shared.targetPart, shared.targetPos = pl, part, pos
@@ -1096,6 +1140,9 @@ local function cleanup()
 	if godConn3 then pcall(function() godConn3:Disconnect() end) end
 	for _, c in ipairs(dragConns) do pcall(function() c:Disconnect() end) end
 	pcall(function() if watchConn then watchConn:Disconnect() end end)
+	pcall(function() gamepadBeganConn:Disconnect() end)
+	pcall(function() gamepadEndedConn:Disconnect() end)
+	for code in pairs(gamepadHeld) do gamepadHeld[code] = nil end
 	shared.autoKill = false
 	if shared.godMode then setGodMode(false) end
 	shared.godMode = false
