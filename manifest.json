@@ -166,7 +166,7 @@
     {
       "id": "neon-silent-aim",
       "title": "Neon Silent Aim",
-      "version": "2.0",
+      "version": "2.1",
       "status": "ready",
       "category": "Script autonome",
       "icon": "🎯",
@@ -186,8 +186,9 @@
         "AUTO KILL : l'arme n'est activée qu'une fois réellement équipée (Activate + firesignal + mouse1click si disponibles)",
         "INVINCIBLE : santé restaurée sur Heartbeat, PreSimulation et Stepped, état Dead désactivé, RequiresNeck coupé, ForceField anti-explosions, vie max boostée et `TakeDamage` bloqué côté client (HP affichés en direct)",
         "ESP à travers les murs : Highlight AlwaysOnTop + nom et distance au-dessus de la tête",
-        "Manette : les gâchettes L2 et R2 maintenues font la même chose que le clic gauche / droit (détection par InputBegan/InputEnded et IsGamepadButtonPressed sur toutes les manettes connectées)",
-        "Viseur préservé : `Mouse.X`/`Mouse.Y` et `GetMouseLocation` ne sont pas détournés (seules les propriétés de tir sont redirigées), la caméra de repli tourne en douceur et revient à son orientation d'origine au relâchement",
+        "Manette : L2 / R2 maintenus activent la visée vers la tête comme le clic gauche/droit PC et se désactivent au relâchement (InputBegan/InputEnded, valeur analogique Position.Z par InputChanged et polling IsGamepadButtonPressed sur toutes les manettes)",
+        "Cible : visée calée sur la tête (`Head`) tant que le tir est maintenu ; `Mouse.X`/`Mouse.Y` et `GetMouseLocation` sont redirigés vers la cible (le retrait en v2.0 cassait le silent aim)",
+        "En Play (Studio, sans hooks), la caméra passe en `Scriptable` uniquement pendant le maintien et revient au joueur au relâchement : plus de saut de viseur",
         "Hooks réinstallés automatiquement sur la nouvelle caméra après Play / respawn, et `TakeDamage` réhooké sur chaque nouveau personnage",
         "Le combat n'agit que pendant un clic gauche/droit ou une gâchette L2/R2 maintenue (cône 120°, portée 1000 studs)"
       ],
@@ -209,8 +210,8 @@
       "loaderFile": "neon-silent-aim-loader.luau",
       "loaderLabel": "Loader Xeno (loadstring)",
       "mirrors": [
-        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/ddgu3u.luau" },
-        { "label": "dpaste.com", "url": "https://dpaste.com/52ZP7PURL.txt" }
+        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/rsiiyq.luau" },
+        { "label": "dpaste.com", "url": "https://dpaste.com/BUBJ5GC89.txt" }
       ],
       "files": [
         {

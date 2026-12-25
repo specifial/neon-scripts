@@ -1,7 +1,7 @@
 --!nonstrict
 --==============================================================
 --  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
---  v2.0 - Boutons déplaçables, sans menu ni clé :
+--  v2.1 - Boutons déplaçables, sans menu ni clé :
 --    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
 --      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
 --      Les coéquipiers sont ignorés (Team Roblox, attributs du jeu,
@@ -17,9 +17,11 @@
 --      mort désactivé et dégâts TakeDamage bloqués côté client.
 --    - Le combat ne s'active QUE pendant un clic gauche/droit maintenu,
 --      ou une gâchette L2 / R2 de manette maintenue.
---    - Viseur préservé : les coordonnées de la souris / de l'UI ne sont pas
---      détournées, la caméra de repli revient à l'origine au relâchement,
---      et les hooks se réinstallent après Play / respawn.
+--    - Cible : la visée reste sur la tête (Head) du joueur tant que le tir
+--      est maintenu, avec X/Y souris et GetMouseLocation redirigés (PC).
+--    - En Play (Studio, sans hooks), la caméra passe en Scriptable seulement
+--      pendant le maintien pour viser la tête, puis est rendue au joueur :
+--      le viseur ne saute plus.
 --  À utiliser uniquement sur ton propre jeu.
 --==============================================================
 local Players = game:GetService("Players")
@@ -333,9 +335,9 @@ local function installAimHooks()
 		end
 	end)
 	if okName then okAny = true end
-	-- Souris : seulement les propriétés de tir (Hit, HitPosition, Target,
-	-- UnitRay, Ray, TargetSurface). X / Y et GetMouseLocation ne sont PAS
-	-- modifiés : c'est ce qui fait sauter le viseur / le crosshair en Play.
+	-- Souris : Hit, HitPosition, Target, UnitRay, Ray, TargetSurface, X et Y.
+	-- Les coordonnées servent à la visée du jeu : sans elles, les tirs ne
+	-- restent plus sur la tête de la cible (régression v2.0 corrigée).
 	if not shared.globalAimHooksDone then
 		shared.globalAimHooksDone = true
 		local mouse = player:GetMouse()
@@ -362,6 +364,13 @@ local function installAimHooks()
 								return Ray.new(origin, unit * 1000)
 							elseif prop == "TargetSurface" then
 								return Enum.NormalId.Front
+							elseif prop == "X" or prop == "Y" then
+								local cam = Workspace.CurrentCamera
+								if cam then
+									local sp = cam:WorldToViewportPoint(aimPos)
+									if prop == "X" then return math.floor(sp.X) end
+									return math.floor(sp.Y)
+								end
 							end
 						end
 					end
@@ -370,6 +379,25 @@ local function installAimHooks()
 			end)
 			if okMouse then okAny = true end
 		end
+		-- UserInputService:GetMouseLocation() : même redirection vers la cible.
+		local uis = UserInputService
+		local okUis = hookMeta(uis, "__namecall", function(callOld)
+			return function(self, ...)
+				if shared.enabled and shared.holding and self == uis then
+					local okM, method = pcall(getnamecallmethod)
+					if okM and method == "GetMouseLocation" then
+						local aimPos = hookAimPos()
+						local cam = Workspace.CurrentCamera
+						if aimPos and cam then
+							local sp = cam:WorldToViewportPoint(aimPos)
+							return Vector2.new(sp.X, sp.Y)
+						end
+					end
+				end
+				return callOld(self, ...)
+			end
+		end)
+		if okUis then okAny = true end
 	end
 	-- Le repli caméra reste actif si aucun hook caméra/rayon n'a pu être posé.
 	local okCam = (aimCamIndex ~= nil) or okName
@@ -512,29 +540,35 @@ do
 		shared.hooksOk = true
 	end
 end
--- Repli sans hooks (Studio / Play) : rotation douce vers la cible, puis
--- retour à l'orientation d'origine dès qu'on relâche (viseur jamais bloqué).
-if not shared.fallbackBound then
-	shared.fallbackBound = true
-	local fallbackOrigCF
-	RunService:BindToRenderStep("NSA_AimFallback", Enum.RenderPriority.Camera.Value + 1, function(dt)
-		if shared.hooksOk then
-			fallbackOrigCF = nil
-			return
+-- Repli sans hooks (Studio / Play) : la caméra passe en Scriptable le temps
+-- du maintien et vise la position de la tête, sans lutter contre le
+-- PlayerModule ni faire sauter le viseur ; elle est rendue au joueur dès
+-- le relâchement (plus de rotation imposée hors tir).
+local fallbackOrigType
+RunService:BindToRenderStep("NSA_AimFallback", Enum.RenderPriority.Camera.Value + 1, function(dt)
+	if shared.hooksOk then return end
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+	local aiming = shared.enabled and shared.holding and shared.targetPos
+	if aiming then
+		local camPos = cam.CFrame.Position
+		if (shared.targetPos - camPos).Magnitude > 0.5 then
+			if fallbackOrigType == nil then fallbackOrigType = cam.CameraType end
+			pcall(function()
+				if cam.CameraType ~= Enum.CameraType.Scriptable then
+					cam.CameraType = Enum.CameraType.Scriptable
+				end
+				local want = CFrame.lookAt(camPos, shared.targetPos)
+				local alpha = math.clamp((dt or (1 / 60)) * 16, 0, 0.45)
+				cam.CFrame = cam.CFrame:Lerp(want, alpha)
+			end)
 		end
-		local cam = Workspace.CurrentCamera
-		if not cam then return end
-		if shared.enabled and shared.holding and shared.targetPos then
-			if not fallbackOrigCF then fallbackOrigCF = cam.CFrame end
-			local want = CFrame.lookAt(cam.CFrame.Position, shared.targetPos)
-			local alpha = math.clamp((dt or (1 / 60)) * 14, 0, 1)
-			pcall(function() cam.CFrame = cam.CFrame:Lerp(want, alpha) end)
-		elseif fallbackOrigCF then
-			pcall(function() cam.CFrame = fallbackOrigCF end)
-			fallbackOrigCF = nil
-		end
-	end)
-end
+	elseif fallbackOrigType ~= nil then
+		local ct = fallbackOrigType
+		fallbackOrigType = nil
+		pcall(function() cam.CameraType = ct or Enum.CameraType.Custom end)
+	end
+end)
 
 --==============================================================
 --  ANTI KATANA (Rivals) : anti-Deflect + esquive + surbrillance
@@ -985,21 +1019,44 @@ local GAMEPAD_TRIGGERS = {
 }
 local gamepadHeld = {}
 
+local function isTriggerCode(code)
+	if typeof(code) ~= "EnumItem" then return false end
+	local name = code.Name
+	return name == "ButtonL2" or name == "ButtonR2" or name == "ButtonLT" or name == "ButtonRT"
+end
+local function isGamepadInput(input)
+	local t = tostring(input.UserInputType)
+	return string.find(t, "Gamepad", 1, true) ~= nil
+end
+
+-- Vrai tant que L2 ou R2 est maintenue (valeur analogique suivie par
+-- InputChanged + polling des manettes) : relâcher désactive aussitôt,
+-- exactement comme le clic gauche/droit sur PC.
 local function isGamepadTriggerHeld()
-	for code in pairs(GAMEPAD_TRIGGERS) do
-		if gamepadHeld[code] then return true end
+	for _, held in pairs(gamepadHeld) do
+		if held then return true end
 	end
-	if typeof(UserInputService.GetConnectedGamepads) == "function"
-		and typeof(UserInputService.IsGamepadButtonPressed) == "function" then
-		local ok, pads = pcall(function() return UserInputService:GetConnectedGamepads() end)
-		if ok and type(pads) == "table" then
-			for _, pad in ipairs(pads) do
-				for code in pairs(GAMEPAD_TRIGGERS) do
-					local okP, pressed = pcall(function()
-						return UserInputService:IsGamepadButtonPressed(pad, code)
-					end)
-					if okP and pressed then return true end
-				end
+	if typeof(UserInputService.IsGamepadButtonPressed) == "function" then
+		local pads = {}
+		if typeof(UserInputService.GetConnectedGamepads) == "function" then
+			local ok, list = pcall(function() return UserInputService:GetConnectedGamepads() end)
+			if ok and type(list) == "table" then
+				for _, pad in ipairs(list) do table.insert(pads, pad) end
+			end
+		end
+		if #pads == 0 then
+			-- Repli : certaines versions/exploits ne listent pas les manettes.
+			for i = 1, 8 do
+				local okCode, padCode = pcall(function() return Enum.UserInputType["Gamepad" .. i] end)
+				if okCode and padCode then table.insert(pads, padCode) end
+			end
+		end
+		for _, pad in ipairs(pads) do
+			for code in pairs(GAMEPAD_TRIGGERS) do
+				local okP, pressed = pcall(function()
+					return UserInputService:IsGamepadButtonPressed(pad, code)
+				end)
+				if okP and pressed then return true end
 			end
 		end
 	end
@@ -1007,15 +1064,24 @@ local function isGamepadTriggerHeld()
 end
 
 local gamepadBeganConn = UserInputService.InputBegan:Connect(function(input)
-	if GAMEPAD_TRIGGERS[input.KeyCode]
-		and tostring(input.UserInputType):find("Gamepad", 1, true) then
+	if isTriggerCode(input.KeyCode) and isGamepadInput(input) then
 		gamepadHeld[input.KeyCode] = true
 	end
 end)
 local gamepadEndedConn = UserInputService.InputEnded:Connect(function(input)
-	if GAMEPAD_TRIGGERS[input.KeyCode] then
+	if isTriggerCode(input.KeyCode) then
 		gamepadHeld[input.KeyCode] = nil
 	end
+end)
+-- Gâchettes analogiques : Position.Z varie de 0 à 1 pendant l'appui.
+local gamepadChangedConn = UserInputService.InputChanged:Connect(function(input)
+	if isTriggerCode(input.KeyCode) and isGamepadInput(input) then
+		local z = (input.Position and input.Position.Z) or 0
+		gamepadHeld[input.KeyCode] = (z > 0.05) or input.UserInputState == Enum.UserInputState.Begin
+	end
+end)
+local gamepadFocusConn = UserInputService.WindowFocusReleased:Connect(function()
+	for code in pairs(gamepadHeld) do gamepadHeld[code] = nil end
 end)
 
 --==============================================================
@@ -1139,7 +1205,17 @@ local function cleanup()
 	pcall(function() if watchConn then watchConn:Disconnect() end end)
 	pcall(function() gamepadBeganConn:Disconnect() end)
 	pcall(function() gamepadEndedConn:Disconnect() end)
+	pcall(function() gamepadChangedConn:Disconnect() end)
+	pcall(function() gamepadFocusConn:Disconnect() end)
 	for code in pairs(gamepadHeld) do gamepadHeld[code] = nil end
+	-- Repli caméra : on retire le binding et on rend la caméra au joueur.
+	pcall(function() RunService:UnbindFromRenderStep("NSA_AimFallback") end)
+	if fallbackOrigType ~= nil then
+		local cam = Workspace.CurrentCamera
+		local ct = fallbackOrigType
+		fallbackOrigType = nil
+		if cam then pcall(function() cam.CameraType = ct or Enum.CameraType.Custom end) end
+	end
 	shared.autoKill = false
 	if shared.godMode then setGodMode(false) end
 	shared.godMode = false
