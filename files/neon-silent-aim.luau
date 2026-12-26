@@ -1,7 +1,7 @@
 --!nonstrict
 --==============================================================
 --  NEON SILENT AIM - Script autonome (Xeno / LocalScript Studio)
---  v2.1 - Boutons déplaçables, sans menu ni clé :
+--  v1.8 - Boutons déplaçables, sans menu ni clé :
 --    - Silent Aim : la visée du jeu est redirigée vers le joueur le plus
 --      proche du centre de l'écran (sans bouger ta caméra sous Xeno).
 --      Les coéquipiers sont ignorés (Team Roblox, attributs du jeu,
@@ -15,13 +15,7 @@
 --      coéquipiers) et active ton arme automatiquement.
 --    - INVINCIBLE : troisième bouton, santé restaurée en continu, état
 --      mort désactivé et dégâts TakeDamage bloqués côté client.
---    - Le combat ne s'active QUE pendant un clic gauche/droit maintenu,
---      ou une gâchette L2 / R2 de manette maintenue.
---    - Cible : la visée reste sur la tête (Head) du joueur tant que le tir
---      est maintenu, avec X/Y souris et GetMouseLocation redirigés (PC).
---    - En Play (Studio, sans hooks), la caméra passe en Scriptable seulement
---      pendant le maintien pour viser la tête, puis est rendue au joueur :
---      le viseur ne saute plus.
+--    - Le combat ne s'active QUE pendant un clic gauche ou droit maintenu.
 --  À utiliser uniquement sur ton propre jeu.
 --==============================================================
 local Players = game:GetService("Players")
@@ -145,7 +139,6 @@ end
 --  SILENT AIM (hooks Xeno, repli caméra) - actif seulement en visée
 --==============================================================
 local aimCamIndex
-local hookedAimCam
 local function rawCamCF(cam)
 	if aimCamIndex then
 		local ok, cf = pcall(aimCamIndex, cam, "CFrame")
@@ -184,14 +177,6 @@ end
 shared.aimPos = function()
 	local part = shared.targetPart
 	if part and part.Parent then return predictPos(part) end
-	return shared.targetPos
-end
-local function hookAimPos()
-	local fn = shared.aimPos
-	if fn then
-		local ok, pos = pcall(fn)
-		if ok and typeof(pos) == "Vector3" then return pos end
-	end
 	return shared.targetPos
 end
 
@@ -279,8 +264,6 @@ local function installAimHooks()
 	if typeof(hookmetamethod) ~= "function" then return false end
 	local cam = Workspace.CurrentCamera
 	if not cam then return false end
-	if hookedAimCam == cam then return true end
-	aimCamIndex = nil -- nouvelle caméra (Play / respawn) : on repart des hooks propres
 	local okAny = false
 	local function hookMeta(obj, mm, makeHook)
 		local prev = nil
@@ -297,6 +280,15 @@ local function installAimHooks()
 		if not ok then return nil end
 		if type(ret) == "function" then old = ret end
 		return old
+	end
+	-- Position de visée fraîche (recalculée à chaque lecture, pas à chaque frame).
+	local function hookAimPos()
+		local fn = shared.aimPos
+		if fn then
+			local ok, pos = pcall(fn)
+			if ok and typeof(pos) == "Vector3" then return pos end
+		end
+		return shared.targetPos
 	end
 	-- Camera.CFrame : les scripts du jeu visent la cible ; le module caméra garde la vraie CFrame.
 	aimCamIndex = hookMeta(cam, "__index", function(callOld)
@@ -336,73 +328,65 @@ local function installAimHooks()
 	end)
 	if okName then okAny = true end
 	-- Souris : Hit, HitPosition, Target, UnitRay, Ray, TargetSurface, X et Y.
-	-- Les coordonnées servent à la visée du jeu : sans elles, les tirs ne
-	-- restent plus sur la tête de la cible (régression v2.0 corrigée).
-	if not shared.globalAimHooksDone then
-		shared.globalAimHooksDone = true
-		local mouse = player:GetMouse()
-		if mouse then
-			local okMouse = hookMeta(mouse, "__index", function(callOld)
-				return function(self, prop)
-					local aimPos
-					if shared.enabled and shared.holding then aimPos = hookAimPos() end
-					if aimPos and self == mouse then
-						local origin = rawCamCF(Workspace.CurrentCamera).Position
-						local dir = aimPos - origin
-						local mag = dir.Magnitude
-						if mag > 0.001 then
-							local unit = dir / mag
-							if prop == "Hit" then
-								return CFrame.lookAt(aimPos, aimPos + unit)
-							elseif prop == "HitPosition" then
-								return aimPos
-							elseif prop == "Target" then
-								return shared.targetPart
-							elseif prop == "UnitRay" then
-								return Ray.new(origin, unit)
-							elseif prop == "Ray" then
-								return Ray.new(origin, unit * 1000)
-							elseif prop == "TargetSurface" then
-								return Enum.NormalId.Front
-							elseif prop == "X" or prop == "Y" then
-								local cam = Workspace.CurrentCamera
-								if cam then
-									local sp = cam:WorldToViewportPoint(aimPos)
-									if prop == "X" then return math.floor(sp.X) end
-									return math.floor(sp.Y)
-								end
+	local mouse = player:GetMouse()
+	if mouse then
+		local okMouse = hookMeta(mouse, "__index", function(callOld)
+			return function(self, prop)
+				local aimPos
+				if shared.enabled and shared.holding then aimPos = hookAimPos() end
+				if aimPos and self == mouse then
+					local origin = rawCamCF(Workspace.CurrentCamera).Position
+					local dir = aimPos - origin
+					local mag = dir.Magnitude
+					if mag > 0.001 then
+						local unit = dir / mag
+						if prop == "Hit" then
+							return CFrame.lookAt(aimPos, aimPos + unit)
+						elseif prop == "HitPosition" then
+							return aimPos
+						elseif prop == "Target" then
+							return shared.targetPart
+						elseif prop == "UnitRay" then
+							return Ray.new(origin, unit)
+						elseif prop == "Ray" then
+							return Ray.new(origin, unit * 1000)
+						elseif prop == "TargetSurface" then
+							return Enum.NormalId.Front
+						elseif prop == "X" or prop == "Y" then
+							local cam = Workspace.CurrentCamera
+							if cam then
+								local sp = cam:WorldToViewportPoint(aimPos)
+								if prop == "X" then return math.floor(sp.X) end
+								return math.floor(sp.Y)
 							end
 						end
 					end
-					return callOld(self, prop)
 				end
-			end)
-			if okMouse then okAny = true end
-		end
-		-- UserInputService:GetMouseLocation() : même redirection vers la cible.
-		local uis = UserInputService
-		local okUis = hookMeta(uis, "__namecall", function(callOld)
-			return function(self, ...)
-				if shared.enabled and shared.holding and self == uis then
-					local okM, method = pcall(getnamecallmethod)
-					if okM and method == "GetMouseLocation" then
-						local aimPos = hookAimPos()
-						local cam = Workspace.CurrentCamera
-						if aimPos and cam then
-							local sp = cam:WorldToViewportPoint(aimPos)
-							return Vector2.new(sp.X, sp.Y)
-						end
-					end
-				end
-				return callOld(self, ...)
+				return callOld(self, prop)
 			end
 		end)
-		if okUis then okAny = true end
+		if okMouse then okAny = true end
 	end
-	-- Le repli caméra reste actif si aucun hook caméra/rayon n'a pu être posé.
-	local okCam = (aimCamIndex ~= nil) or okName
-	hookedAimCam = (okAny and okCam) and cam or nil
-	return hookedAimCam ~= nil
+	-- UserInputService:GetMouseLocation() : même redirection vers la cible.
+	local uis = UserInputService
+	local okUis = hookMeta(uis, "__namecall", function(callOld)
+		return function(self, ...)
+			if shared.enabled and shared.holding and self == uis then
+				local okM, method = pcall(getnamecallmethod)
+				if okM and method == "GetMouseLocation" then
+					local aimPos = hookAimPos()
+					local cam = Workspace.CurrentCamera
+					if aimPos and cam then
+						local sp = cam:WorldToViewportPoint(aimPos)
+						return Vector2.new(sp.X, sp.Y)
+					end
+				end
+			end
+			return callOld(self, ...)
+		end
+	end)
+	if okUis then okAny = true end
+	return okAny
 end
 
 --==============================================================
@@ -532,43 +516,28 @@ if not shared.wallHooksDone then
 	shared.wallHooksDone = true
 	pcall(function() installWallbangHooks() end)
 end
-do
+if not shared.aimHooksDone then
 	local okAim = false
 	pcall(function() okAim = installAimHooks() end)
 	if okAim then
 		shared.aimHooksDone = true
 		shared.hooksOk = true
 	end
-end
--- Repli sans hooks (Studio / Play) : la caméra passe en Scriptable le temps
--- du maintien et vise la position de la tête, sans lutter contre le
--- PlayerModule ni faire sauter le viseur ; elle est rendue au joueur dès
--- le relâchement (plus de rotation imposée hors tir).
-local fallbackOrigType
-RunService:BindToRenderStep("NSA_AimFallback", Enum.RenderPriority.Camera.Value + 1, function(dt)
-	if shared.hooksOk then return end
-	local cam = Workspace.CurrentCamera
-	if not cam then return end
-	local aiming = shared.enabled and shared.holding and shared.targetPos
-	if aiming then
-		local camPos = cam.CFrame.Position
-		if (shared.targetPos - camPos).Magnitude > 0.5 then
-			if fallbackOrigType == nil then fallbackOrigType = cam.CameraType end
-			pcall(function()
-				if cam.CameraType ~= Enum.CameraType.Scriptable then
-					cam.CameraType = Enum.CameraType.Scriptable
+	-- Repli sans hooks (Studio) : orientation de la caméra vers la cible.
+	if not okAim then
+		RunService:BindToRenderStep("NSA_AimFallback", Enum.RenderPriority.Camera.Value + 1, function()
+			if not shared.hooksOk and shared.enabled and shared.holding and shared.targetPos then
+				local cam = Workspace.CurrentCamera
+				if cam then
+					local cp = rawCamCF(cam).Position
+					if (shared.targetPos - cp).Magnitude > 0.01 then
+						pcall(function() cam.CFrame = CFrame.lookAt(cp, shared.targetPos) end)
+					end
 				end
-				local want = CFrame.lookAt(camPos, shared.targetPos)
-				local alpha = math.clamp((dt or (1 / 60)) * 16, 0, 0.45)
-				cam.CFrame = cam.CFrame:Lerp(want, alpha)
-			end)
-		end
-	elseif fallbackOrigType ~= nil then
-		local ct = fallbackOrigType
-		fallbackOrigType = nil
-		pcall(function() cam.CameraType = ct or Enum.CameraType.Custom end)
+			end
+		end)
 	end
-end)
+end
 
 --==============================================================
 --  ANTI KATANA (Rivals) : anti-Deflect + esquive + surbrillance
@@ -675,12 +644,13 @@ end)
 --==============================================================
 --  INVINCIBLE : santé restaurée en continu, état mort et dégâts bloqués
 --==============================================================
-local godHookedHum
+local godHookTried = false
 local function installGodHook()
+	if godHookTried then return end
 	if typeof(hookmetamethod) ~= "function" then return end
 	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-	if not hum or hum == godHookedHum then return end -- réessaie à la frame suivante / nouveau personnage
-	godHookedHum = hum
+	if not hum then return end -- réessaie à la frame suivante
+	godHookTried = true
 	-- Humanoid:TakeDamage(...) ignoré pour ton personnage.
 	pcall(function()
 		local oldNamecall
@@ -892,7 +862,7 @@ local function updateButton()
 			sub.TextColor3 = Color3.fromRGB(103, 232, 255)
 		else
 			title.Text = "🎯 SILENT AIM · ON"
-			sub.Text = "Maintiens clic ou L2 / R2"
+			sub.Text = "Maintiens clic gauche / droit"
 			sub.TextColor3 = Color3.fromRGB(255, 214, 102)
 		end
 	else
@@ -1011,90 +981,14 @@ makeDraggable(killBtn, function() setAutoKill(not shared.autoKill) end)
 makeDraggable(godBtn, function() setGodMode(not shared.godMode) end)
 
 --==============================================================
---  MANETTE : L2 / R2 maintenus = clic gauche / droit maintenu
---==============================================================
-local GAMEPAD_TRIGGERS = {
-	[Enum.KeyCode.ButtonL2] = true,
-	[Enum.KeyCode.ButtonR2] = true,
-}
-local gamepadHeld = {}
-
-local function isTriggerCode(code)
-	if typeof(code) ~= "EnumItem" then return false end
-	local name = code.Name
-	return name == "ButtonL2" or name == "ButtonR2" or name == "ButtonLT" or name == "ButtonRT"
-end
-local function isGamepadInput(input)
-	local t = tostring(input.UserInputType)
-	return string.find(t, "Gamepad", 1, true) ~= nil
-end
-
--- Vrai tant que L2 ou R2 est maintenue (valeur analogique suivie par
--- InputChanged + polling des manettes) : relâcher désactive aussitôt,
--- exactement comme le clic gauche/droit sur PC.
-local function isGamepadTriggerHeld()
-	for _, held in pairs(gamepadHeld) do
-		if held then return true end
-	end
-	if typeof(UserInputService.IsGamepadButtonPressed) == "function" then
-		local pads = {}
-		if typeof(UserInputService.GetConnectedGamepads) == "function" then
-			local ok, list = pcall(function() return UserInputService:GetConnectedGamepads() end)
-			if ok and type(list) == "table" then
-				for _, pad in ipairs(list) do table.insert(pads, pad) end
-			end
-		end
-		if #pads == 0 then
-			-- Repli : certaines versions/exploits ne listent pas les manettes.
-			for i = 1, 8 do
-				local okCode, padCode = pcall(function() return Enum.UserInputType["Gamepad" .. i] end)
-				if okCode and padCode then table.insert(pads, padCode) end
-			end
-		end
-		for _, pad in ipairs(pads) do
-			for code in pairs(GAMEPAD_TRIGGERS) do
-				local okP, pressed = pcall(function()
-					return UserInputService:IsGamepadButtonPressed(pad, code)
-				end)
-				if okP and pressed then return true end
-			end
-		end
-	end
-	return false
-end
-
-local gamepadBeganConn = UserInputService.InputBegan:Connect(function(input)
-	if isTriggerCode(input.KeyCode) and isGamepadInput(input) then
-		gamepadHeld[input.KeyCode] = true
-	end
-end)
-local gamepadEndedConn = UserInputService.InputEnded:Connect(function(input)
-	if isTriggerCode(input.KeyCode) then
-		gamepadHeld[input.KeyCode] = nil
-	end
-end)
--- Gâchettes analogiques : Position.Z varie de 0 à 1 pendant l'appui.
-local gamepadChangedConn = UserInputService.InputChanged:Connect(function(input)
-	if isTriggerCode(input.KeyCode) and isGamepadInput(input) then
-		local z = (input.Position and input.Position.Z) or 0
-		gamepadHeld[input.KeyCode] = (z > 0.05) or input.UserInputState == Enum.UserInputState.Begin
-	end
-end)
-local gamepadFocusConn = UserInputService.WindowFocusReleased:Connect(function()
-	for code in pairs(gamepadHeld) do gamepadHeld[code] = nil end
-end)
-
---==============================================================
---  BOUCLE : cible, maintien souris / manette, ESP
+--  BOUCLE : cible, maintien souris, ESP
 --==============================================================
 local espClock = 0
 local lastArmed = nil
 local lastKatanaShown = nil
 local aimConn = RunService.RenderStepped:Connect(function(dt)
-	-- La caméra peut apparaître après le lancement ou changer après Play/respawn :
-	-- on réinstalle les hooks sur la nouvelle caméra sans empiler les anciens.
-	local camNow = Workspace.CurrentCamera
-	if not shared.aimHooksDone or (camNow and hookedAimCam ~= camNow) then
+	-- La caméra peut apparaître après le lancement : on réessaie les hooks du silent aim.
+	if not shared.aimHooksDone then
 		local okAim = false
 		pcall(function() okAim = installAimHooks() end)
 		if okAim then shared.aimHooksDone = true; shared.hooksOk = true end
@@ -1102,7 +996,6 @@ local aimConn = RunService.RenderStepped:Connect(function(dt)
 	shared.holding = shared.enabled and (
 		UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
 		or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
-		or isGamepadTriggerHeld()
 	)
 	local pl, part, pos = aimFind()
 	shared.target, shared.targetPart, shared.targetPos = pl, part, pos
@@ -1203,19 +1096,6 @@ local function cleanup()
 	if godConn3 then pcall(function() godConn3:Disconnect() end) end
 	for _, c in ipairs(dragConns) do pcall(function() c:Disconnect() end) end
 	pcall(function() if watchConn then watchConn:Disconnect() end end)
-	pcall(function() gamepadBeganConn:Disconnect() end)
-	pcall(function() gamepadEndedConn:Disconnect() end)
-	pcall(function() gamepadChangedConn:Disconnect() end)
-	pcall(function() gamepadFocusConn:Disconnect() end)
-	for code in pairs(gamepadHeld) do gamepadHeld[code] = nil end
-	-- Repli caméra : on retire le binding et on rend la caméra au joueur.
-	pcall(function() RunService:UnbindFromRenderStep("NSA_AimFallback") end)
-	if fallbackOrigType ~= nil then
-		local cam = Workspace.CurrentCamera
-		local ct = fallbackOrigType
-		fallbackOrigType = nil
-		if cam then pcall(function() cam.CameraType = ct or Enum.CameraType.Custom end) end
-	end
 	shared.autoKill = false
 	if shared.godMode then setGodMode(false) end
 	shared.godMode = false

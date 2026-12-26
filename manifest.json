@@ -166,17 +166,17 @@
     {
       "id": "neon-silent-aim",
       "title": "Neon Silent Aim",
-      "version": "2.1",
+      "version": "1.8",
       "status": "ready",
       "category": "Script autonome",
       "icon": "🎯",
       "accent": "cyan",
       "badges": ["Xeno", "Studio", "Loader loadstring"],
       "tags": ["Xeno", "Studio", "Autonome"],
-      "tagline": "Trois boutons : Silent Aim, tirs à travers les murs, ESP, Anti Katana (Rivals), Auto Kill et Invincible ; clic ou L2/R2.",
-      "description": "Script autonome sans menu ni clé : trois boutons déplaçables. Le premier active le Silent Aim (visée redirigée vers le joueur le plus proche du centre de l'écran, avec verrouillage de cible et prédiction), les tirs à travers les murs, l'ESP et l'anti-katana ; le combat n'agit que pendant un clic gauche/droit ou une gâchette L2/R2 de manette maintenue. Le second, AUTO KILL, te téléporte automatiquement sur les joueurs et active ton arme à chaque passage. Le troisième, INVINCIBLE, bloque les dégâts côté client. Le loader Xeno télécharge la dernière version via `loadstring`.",
+      "tagline": "Deux boutons : Silent Aim, tirs à travers les murs, ESP, Anti Katana (Rivals) et Auto Kill par TP sur les joueurs.",
+      "description": "Script autonome sans menu ni clé : deux boutons déplaçables. Le premier active le Silent Aim (visée redirigée vers le joueur le plus proche du centre de l'écran, avec verrouillage de cible et prédiction), les tirs à travers les murs, l'ESP et l'anti-katana ; le combat n'agit que pendant un clic gauche ou droit maintenu. Le second, AUTO KILL, te téléporte automatiquement sur les joueurs et active ton arme à chaque passage. Le loader Xeno télécharge la dernière version via `loadstring`.",
       "features": [
-        "Trois boutons déplaçables : SILENT AIM, AUTO KILL et INVINCIBLE, aucun menu, aucune clé",
+        "Deux boutons déplaçables : SILENT AIM et AUTO KILL, aucun menu, aucune clé",
         "Silent Aim : hooks caméra / souris / rayons avec position de visée recalculée à l'instant du hook, verrouillage de cible et prédiction (vitesse + ping)",
         "Tirs à travers les murs : `Workspace:Raycast` et les anciennes fonctions de rayon traversent les murs jusqu'aux joueurs",
         "Anti Katana (Rivals) : ton arme est rangée tant qu'une Katana te fait face à moins de 28 studs (anti-Deflect), puis rééquipée",
@@ -186,11 +186,7 @@
         "AUTO KILL : l'arme n'est activée qu'une fois réellement équipée (Activate + firesignal + mouse1click si disponibles)",
         "INVINCIBLE : santé restaurée sur Heartbeat, PreSimulation et Stepped, état Dead désactivé, RequiresNeck coupé, ForceField anti-explosions, vie max boostée et `TakeDamage` bloqué côté client (HP affichés en direct)",
         "ESP à travers les murs : Highlight AlwaysOnTop + nom et distance au-dessus de la tête",
-        "Manette : L2 / R2 maintenus activent la visée vers la tête comme le clic gauche/droit PC et se désactivent au relâchement (InputBegan/InputEnded, valeur analogique Position.Z par InputChanged et polling IsGamepadButtonPressed sur toutes les manettes)",
-        "Cible : visée calée sur la tête (`Head`) tant que le tir est maintenu ; `Mouse.X`/`Mouse.Y` et `GetMouseLocation` sont redirigés vers la cible (le retrait en v2.0 cassait le silent aim)",
-        "En Play (Studio, sans hooks), la caméra passe en `Scriptable` uniquement pendant le maintien et revient au joueur au relâchement : plus de saut de viseur",
-        "Hooks réinstallés automatiquement sur la nouvelle caméra après Play / respawn, et `TakeDamage` réhooké sur chaque nouveau personnage",
-        "Le combat n'agit que pendant un clic gauche/droit ou une gâchette L2/R2 maintenue (cône 120°, portée 1000 studs)"
+        "Le combat n'agit que pendant un clic gauche ou droit maintenu (cône 120°, portée 1000 studs)"
       ],
       "details": [
         {
@@ -198,7 +194,7 @@
           "items": [
             "Colle le loader dans Xeno (ou le script directement) : le bouton apparaît à droite de l'écran.",
             "Clique sur le bouton pour activer ; fais-le glisser pour le déplacer.",
-            "Maintiens clic gauche (tir) ou clic droit (visée), ou L2 / R2 sur manette : la visée et la traversée des murs s'activent seulement à ce moment-là."
+            "Maintiens clic gauche (tir) ou clic droit (visée) : la visée et la traversée des murs s'activent seulement à ce moment-là."
           ]
         }
       ],
@@ -210,14 +206,14 @@
       "loaderFile": "neon-silent-aim-loader.luau",
       "loaderLabel": "Loader Xeno (loadstring)",
       "mirrors": [
-        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/rsiiyq.luau" },
-        { "label": "dpaste.com", "url": "https://dpaste.com/BUBJ5GC89.txt" }
+        { "label": "files.catbox.moe", "url": "https://files.catbox.moe/6b9v27.luau" },
+        { "label": "dpaste.com", "url": "https://dpaste.com/2BX8D9VK4.txt" }
       ],
       "files": [
         {
           "file": "neon-silent-aim.luau",
           "label": "Neon Silent Aim — script complet",
-          "note": "Trois boutons : silent aim + traverser les murs + ESP + auto kill + invincible (Xeno ou LocalScript Studio)"
+          "note": "Un bouton : silent aim + traverser les murs + ESP (Xeno ou LocalScript Studio)"
         }
       ]
     },
